@@ -189,8 +189,7 @@ class Engine:
         "Generator of `dict[str, Term]`. Sets `out['steps']` and `out['trace']` as it goes."
         goal, names = self._parse_query(q)
         if self.datalog is not None:
-            if trace: out['trace'] = []
-            yield from self.datalog.query(goal, names, max_steps, out)
+            yield from self.datalog.query(goal, names, max_steps, out, trace, max_trace_events)
             return
         m = Machine(self, goal, max_steps, max_depth, [] if trace else None, max_trace_events)
         out['machine'] = m
@@ -224,8 +223,6 @@ class Engine:
         r.steps = m.steps if m is not None else out.get('steps', 0)
         if trace:
             r.trace = out.get('trace', [])
-        if self.datalog is not None and self.datalog.dirty is False and trace:
-            r.trace = self.datalog.derivation_log(mt)
         return r
 
     def query(self, query, max_steps=None, max_depth=None):
