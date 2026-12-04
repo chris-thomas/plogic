@@ -1,5 +1,5 @@
 "A small, dependency-free Prolog and Datalog engine for Python, built as an exact verifier"
-__version__ = "0.1.1"
+__version__ = "0.1.2"
 
 from .terms import Atom, Var, Struct
 from .errors import PlogicError
