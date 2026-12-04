@@ -14,7 +14,7 @@ classifiers = ["Programming Language :: Python :: 3", "Programming Language :: P
 dependencies = []
 
 [project.optional-dependencies]
-dev = ["fastship"]
+dev = ["fastship", "pytest", "ipython"]
 
 [project.urls]
 Homepage = "https://github.com/chris-thomas/plogic"
@@ -36,3 +36,7 @@ plogic = ["*.pl"]
 
 [project.scripts]
 plogic = "plogic.cli:main"
+
+[tool.pytest.ini_options]
+testpaths = ["tests", "plogic"]
+addopts = "--doctest-modules"
