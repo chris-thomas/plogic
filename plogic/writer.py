@@ -6,6 +6,8 @@
 
 Unbound variables print as `_`.
 """
+import math
+from decimal import Decimal
 from .terms import Atom, Var, Struct, deref
 from .reader import OPS_INFIX, OPS_PREFIX, SYMBOL_CHARS
 
@@ -30,14 +32,26 @@ def fmt_atom(name, quoted=True):
 
 
 def fmt_float(x):
+    """SWI-Prolog's float text: shortest round-trip digits, in fixed notation unless the
+    decimal exponent is below -4 or more than three zeros would follow the digits.
+
+    >>> [fmt_float(x) for x in (1000.0, 1e4, 0.0001, 1.2345e-5, 123456789012345680.0, -0.0)]
+    ['1000.0', '1.0e+04', '0.0001', '1.2345e-05', '123456789012345680.0', '-0.0']
+    """
     if x != x: return '1.5NaN'
     if x in (float('inf'), float('-inf')): return '1.0Inf' if x > 0 else '-1.0Inf'
-    s = repr(x)
-    if 'e' in s:
-        m, e = s.split('e')
-        if '.' not in m: m += '.0'
-        s = m + 'e' + e.lstrip('+')
-    return s
+    sign = '-' if math.copysign(1.0, x) < 0 else ''
+    if x == 0: return sign + '0.0'
+    d = Decimal(repr(abs(x))).as_tuple()
+    digits = ''.join(map(str, d.digits)).rstrip('0')
+    nd = len(digits)
+    decpt = len(d.digits) + d.exponent
+    if decpt < -3 or decpt - nd > 3:
+        e = decpt - 1
+        return f"{sign}{digits[0]}.{digits[1:] or '0'}e{'+' if e >= 0 else '-'}{abs(e):02d}"
+    if decpt <= 0: return f'{sign}0.{"0" * -decpt}{digits}'
+    if decpt >= nd: return f'{sign}{digits}{"0" * (decpt - nd)}.0'
+    return f'{sign}{digits[:decpt]}.{digits[decpt:]}'
 
 
 def _is_op_atom(t): return type(t) is Atom and (t.name in OPS_INFIX or t.name in OPS_PREFIX)
@@ -95,7 +109,9 @@ class _W:
                 a = deref(args[0])
                 if name[0].isalpha() or _is_op_atom(a) or (type(a) is Struct and a.name in OPS_PREFIX and len(a.args) == 1 and a.name[0].isalpha()):
                     self.out.append(' ')
+                at = len(self.out)
                 self.operand(args[0], ap, after_op=True)
+                if self.out[at] == '(' and self.out[at - 1] != ' ': self.out.insert(at, ' ')  # `- (1+2)`, as SWI writes it
             return self.paren(body) if p > maxp else body()
         if len(args) == 1 and name in ('-', '+'):  # -(1) must not read back as the number -1
             self.emit(name); self.out.append(' '); self.write(args[0], 200)

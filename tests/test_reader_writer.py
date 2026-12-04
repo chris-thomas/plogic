@@ -6,7 +6,7 @@ from plogic.errors import PlogicError
 ROUND_TRIP = ['1+2*3', '(1+2)*3', 'a-(b-c)', 'a-b-c', '2^3^4', '(2^3)^4', 'f(x,[1,2|_])', '[]', "'Hello World'",
               "'Abc'", 'abc', '[a|b]', '1- -1', '- 1', '-a', '- -a', '_ is 2 mod 3', 'a:-b,c;d', 'f((a,b))',
               '{a,b}', 'f(-)', '(-)-(-)', "f(;,'|',',')", 'a=(\\+b)', "'don\\'t'", "'\\n'", '[a,b,c]', '3.5',
-              '-1+2', '\\+a', "''", "'.'", '!', '{}']
+              '-1+2', '\\+a', "''", "'.'", '!', '{}', '- (1+2)', '\\+ (a,b)', '[(a;b)]', '1.0e-10', '1234000.0']
 
 
 @pytest.mark.parametrize('s', ROUND_TRIP)
@@ -16,7 +16,7 @@ def test_round_trip(s): assert fmt(read_term(s)) == s
 def test_numbers():
     assert [read_term(s) for s in ['42', '-7', "0'a", '0x1F', '0b101', '0o17', '1_000', '1.5e3', '2.0']] == \
         [42, -7, 97, 31, 5, 8 + 7, 1000, 1500.0, 2.0]
-    assert fmt(read_term('1.0e22')) == '1.0e22' and fmt(read_term('2.0')) == '2.0'
+    assert fmt(read_term('1.0e22')) == '1.0e+22' and fmt(read_term('2.0')) == '2.0'
 
 
 def test_lenient_arguments():

@@ -245,14 +245,14 @@ class Parser:
                 if self.peek().kind == 'punct' and self.peek().val == ']':
                     self.i += 1
                     return self.after_atom('[]', maxp, False)
-                items = [self.parse(999)[0]]
+                items = [self.parse(1200, True)[0]]
                 while self.peek().kind == 'punct' and self.peek().val == ',':
                     self.i += 1
-                    items.append(self.parse(999)[0])
+                    items.append(self.parse(1200, True)[0])
                 tail = NIL
                 if self.peek().kind == 'punct' and self.peek().val == '|':
                     self.i += 1
-                    tail = self.parse(999)[0]
+                    tail = self.parse(1200, True)[0]
                 self.expect(']')
                 return mklist(items, tail), 0
             if t.val == '{':
