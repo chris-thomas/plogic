@@ -1,0 +1,288 @@
+# Conformance tests: Prolog mode.
+# Format is described in PLAN.md, section "Conformance test format".
+# Every case with status "ok" or "error" was checked against SWI-Prolog 9.
+# "limit" cases are ours: SWI would simply run forever.
+
+# ---------- Unification ----------
+
+[[case]]
+name = "pl_unify_compound"
+modes = ["prolog"]
+program = ''
+query = 'f(X, g(Y)) = f(a, g(b))'
+expect = { status = "ok", solutions = [ { X = "a", Y = "b" } ] }
+
+[[case]]
+name = "pl_unify_fail"
+modes = ["prolog"]
+program = ''
+query = 'f(X, b) = f(a, X)'
+expect = { status = "ok", solutions = [] }
+
+[[case]]
+name = "pl_unify_shared_variable"
+modes = ["prolog"]
+program = ''
+query = 'p(X, Y, X) = p(Y, a, Z)'
+expect = { status = "ok", solutions = [ { X = "a", Y = "a", Z = "a" } ] }
+
+# ---------- Backtracking and solution order ----------
+
+[[case]]
+name = "pl_member_order"
+modes = ["prolog"]
+program = ''
+query = 'member(X, [c, a, b])'
+order = "exact"
+expect = { status = "ok", solutions = [ { X = "c" }, { X = "a" }, { X = "b" } ] }
+
+[[case]]
+name = "pl_append_split"
+modes = ["prolog"]
+program = ''
+query = 'append(X, Y, [1, 2])'
+order = "exact"
+expect = { status = "ok", solutions = [
+  { X = "[]", Y = "[1,2]" },
+  { X = "[1]", Y = "[2]" },
+  { X = "[1,2]", Y = "[]" },
+] }
+
+[[case]]
+name = "pl_user_recursion"
+modes = ["prolog"]
+program = '''
+parent(tom, bob).
+parent(bob, ann).
+parent(ann, joe).
+ancestor(X, Y) :- parent(X, Y).
+ancestor(X, Z) :- parent(X, Y), ancestor(Y, Z).
+'''
+query = 'ancestor(tom, X)'
+order = "exact"
+expect = { status = "ok", solutions = [ { X = "bob" }, { X = "ann" }, { X = "joe" } ] }
+
+# ---------- Cut, negation, if-then-else ----------
+
+[[case]]
+name = "pl_cut_commits"
+modes = ["prolog"]
+program = '''
+max(X, Y, X) :- X >= Y, !.
+max(_, Y, Y).
+'''
+query = 'max(5, 3, M)'
+order = "exact"
+expect = { status = "ok", solutions = [ { M = "5" } ] }
+
+[[case]]
+name = "pl_cut_is_local_to_clause"
+modes = ["prolog"]
+program = '''
+t(1).
+t(2).
+first(X) :- t(X), !.
+q(X, Y) :- t(X), first(Y).
+'''
+query = 'q(X, Y)'
+order = "exact"
+expect = { status = "ok", solutions = [ { X = "1", Y = "1" }, { X = "2", Y = "1" } ] }
+
+[[case]]
+name = "pl_cut_in_query"
+modes = ["prolog"]
+program = ''
+query = 'member(X, [a, b, c]), !'
+order = "exact"
+expect = { status = "ok", solutions = [ { X = "a" } ] }
+
+[[case]]
+name = "pl_negation_as_failure"
+modes = ["prolog"]
+program = ''
+query = '\+ member(z, [a, b])'
+expect = { status = "ok", solutions = [ {} ] }
+
+[[case]]
+name = "pl_if_then_else"
+modes = ["prolog"]
+program = ''
+query = 'member(X, [1, 2]), ( X =:= 1 -> Y = one ; Y = other )'
+order = "exact"
+expect = { status = "ok", solutions = [ { X = "1", Y = "one" }, { X = "2", Y = "other" } ] }
+
+[[case]]
+name = "pl_disjunction"
+modes = ["prolog"]
+program = ''
+query = '( X = a ; X = b )'
+order = "exact"
+expect = { status = "ok", solutions = [ { X = "a" }, { X = "b" } ] }
+
+# ---------- Arithmetic ----------
+
+# Trap: Prolog's // truncates toward zero (-7 // 2 = -3); Python's // floors (-4).
+# mod takes the sign of the divisor, like Python's %.
+[[case]]
+name = "pl_arith_basic"
+modes = ["prolog"]
+program = ''
+query = 'A is 2 + 3 * 4 - 6 // 4, B is -7 // 2, C is -7 mod 2, D is 2 ^ 10, E is 7 / 2'
+expect = { status = "ok", solutions = [ { A = "13", B = "-3", C = "1", D = "1024", E = "3.5" } ] }
+
+[[case]]
+name = "pl_arith_bigint"
+modes = ["prolog"]
+program = ''
+query = 'X is 2 ^ 100'
+expect = { status = "ok", solutions = [ { X = "1267650600228229401496703205376" } ] }
+
+[[case]]
+name = "pl_arith_compare"
+modes = ["prolog"]
+program = ''
+query = '1 + 2 =:= 3, 2 < 3, 3 >= 3, 4 =\= 5, a \== b, a == a'
+expect = { status = "ok", solutions = [ {} ] }
+
+[[case]]
+name = "pl_between_filter"
+modes = ["prolog"]
+program = ''
+query = 'between(1, 10, X), X mod 3 =:= 0'
+order = "exact"
+expect = { status = "ok", solutions = [ { X = "3" }, { X = "6" }, { X = "9" } ] }
+
+# ---------- Library predicates (lists, all-solutions, atoms) ----------
+
+[[case]]
+name = "pl_findall_pairs"
+modes = ["prolog"]
+program = ''
+query = 'findall(K-V, member(K-V, [a-1, b-2]), L)'
+expect = { status = "ok", solutions = [ { L = "[a-1,b-2]" } ] }
+
+[[case]]
+name = "pl_list_library"
+modes = ["prolog"]
+program = ''
+query = 'reverse([1, 2, 3], R), length(R, N), nth0(0, R, F), last(R, La), sum_list(R, S), max_list(R, Mx)'
+expect = { status = "ok", solutions = [ { R = "[3,2,1]", N = "3", F = "3", La = "1", S = "6", Mx = "3" } ] }
+
+[[case]]
+name = "pl_sorting"
+modes = ["prolog"]
+program = ''
+query = 'sort([c, a, b, a], S), msort([c, a, b, a], M)'
+expect = { status = "ok", solutions = [ { S = "[a,b,c]", M = "[a,a,b,c]" } ] }
+
+[[case]]
+name = "pl_atom_builtins"
+modes = ["prolog"]
+program = ''
+query = "atom_chars(abc, Cs), atom_length(hello, N), atom_number('42', X), atom_codes(hi, Codes)"
+expect = { status = "ok", solutions = [ { Cs = "[a,b,c]", N = "5", X = "42", Codes = "[104,105]" } ] }
+
+# ---------- Output formatting (writeq-style canonical text) ----------
+
+[[case]]
+name = "pl_format_operators"
+modes = ["prolog"]
+program = ''
+query = 'X = 1 + 2 * 3, Y = (1 + 2) * 3, Z = a - (b - c), W = f(x, [1, 2 | T])'
+expect = { status = "ok", solutions = [ { X = "1+2*3", Y = "(1+2)*3", Z = "a-(b-c)", W = "f(x,[1,2|_])" } ] }
+
+[[case]]
+name = "pl_format_quoted_atoms"
+modes = ["prolog"]
+program = ''
+query = '''X = 'Hello World', Y = [], Z = abc, V = 'Abc' '''
+expect = { status = "ok", solutions = [ { X = "'Hello World'", Y = "[]", Z = "abc", V = "'Abc'" } ] }
+
+# ---------- Scale: the solver must not use Python recursion per proof step ----------
+
+[[case]]
+name = "pl_deep_recursion"
+modes = ["prolog"]
+program = '''
+count(0) :- !.
+count(N) :- N1 is N - 1, count(N1).
+'''
+query = 'count(100000)'
+options = { max_steps = 10_000_000 }
+expect = { status = "ok", solutions = [ {} ] }
+
+[[case]]
+name = "pl_long_list"
+modes = ["prolog"]
+program = ''
+query = 'findall(X, between(1, 100000, X), L), length(L, N), sum_list(L, S)'
+options = { max_steps = 10_000_000 }
+ignore_vars = ["L"]
+expect = { status = "ok", solutions = [ { N = "100000", S = "5000050000" } ] }
+
+# ---------- Limits: model-written code must never hang the engine ----------
+
+[[case]]
+name = "pl_step_limit"
+modes = ["prolog"]
+program = '''
+loop :- loop.
+'''
+query = 'loop'
+options = { max_steps = 10000 }
+expect = { status = "limit", category = "step_limit" }
+
+[[case]]
+name = "pl_left_recursion_hits_limit"
+modes = ["prolog"]
+program = '''
+parent(tom, bob).
+ancestor(X, Z) :- ancestor(X, Y), parent(Y, Z).
+ancestor(X, Y) :- parent(X, Y).
+'''
+query = 'ancestor(tom, X)'
+options = { max_steps = 100000, max_depth = 10000 }
+expect = { status = "limit" }
+
+# ---------- Errors (categories follow ISO error terms) ----------
+
+[[case]]
+name = "pl_existence_error"
+modes = ["prolog"]
+program = '''
+bar(1).
+'''
+query = 'foo(1)'
+expect = { status = "error", category = "existence_error", predicate = "foo/1" }
+
+[[case]]
+name = "pl_instantiation_error"
+modes = ["prolog"]
+program = ''
+query = 'X is Y + 1'
+expect = { status = "error", category = "instantiation_error" }
+
+[[case]]
+name = "pl_type_error"
+modes = ["prolog"]
+program = ''
+query = 'X is foo + 1'
+expect = { status = "error", category = "type_error" }
+
+[[case]]
+name = "pl_zero_division"
+modes = ["prolog"]
+program = ''
+query = 'X is 1 // 0'
+expect = { status = "error", category = "evaluation_error" }
+
+[[case]]
+name = "pl_error_after_solutions"
+modes = ["prolog"]
+program = '''
+v(1).
+v(0).
+'''
+query = 'v(X), Y is 10 // X'
+order = "exact"
+expect = { status = "error", category = "evaluation_error", solutions = [ { X = "1", Y = "10" } ] }

@@ -1,0 +1,228 @@
+# Conformance tests: Datalog mode (and cases shared with Prolog mode).
+# Format is described in PLAN.md, section "Conformance test format".
+# Every case with status "ok" was checked against SWI-Prolog 9 (with tabling
+# for the left-recursive ones). Datalog-only rejections are checked by our spec only.
+
+# ---------- Basic facts and queries (both modes must agree) ----------
+
+[[case]]
+name = "dl_facts_query"
+modes = ["datalog", "prolog"]
+program = '''
+parent(tom, bob).
+parent(tom, liz).
+parent(bob, ann).
+parent(bob, pat).
+parent(pat, jim).
+'''
+query = 'parent(tom, X)'
+order = "set"
+expect = { status = "ok", solutions = [ { X = "bob" }, { X = "liz" } ] }
+
+[[case]]
+name = "dl_ground_query_true"
+modes = ["datalog", "prolog"]
+program = '''
+parent(tom, bob).
+'''
+query = 'parent(tom, bob)'
+expect = { status = "ok", solutions = [ {} ] }
+
+[[case]]
+name = "dl_ground_query_false"
+modes = ["datalog", "prolog"]
+program = '''
+parent(tom, bob).
+'''
+query = 'parent(bob, tom)'
+expect = { status = "ok", solutions = [] }
+
+# ---------- Recursion: Datalog must terminate where Prolog would loop ----------
+
+[[case]]
+name = "dl_ancestor_left_recursive"
+modes = ["datalog"]
+program = '''
+parent(tom, bob).
+parent(tom, liz).
+parent(bob, ann).
+parent(bob, pat).
+parent(pat, jim).
+ancestor(X, Y) :- parent(X, Y).
+ancestor(X, Z) :- ancestor(X, Y), parent(Y, Z).
+'''
+query = 'ancestor(tom, X)'
+order = "set"
+expect = { status = "ok", solutions = [ { X = "bob" }, { X = "liz" }, { X = "ann" }, { X = "pat" }, { X = "jim" } ] }
+
+[[case]]
+name = "dl_cyclic_graph_reach"
+modes = ["datalog"]
+program = '''
+edge(a, b).
+edge(b, c).
+edge(c, a).
+edge(c, d).
+reach(X, Y) :- edge(X, Y).
+reach(X, Y) :- reach(X, Z), edge(Z, Y).
+'''
+query = 'reach(a, X)'
+order = "set"
+expect = { status = "ok", solutions = [ { X = "a" }, { X = "b" }, { X = "c" }, { X = "d" } ] }
+
+[[case]]
+name = "dl_cyclic_graph_no_answers"
+modes = ["datalog"]
+program = '''
+edge(a, b).
+edge(b, c).
+edge(c, a).
+edge(c, d).
+reach(X, Y) :- edge(X, Y).
+reach(X, Y) :- reach(X, Z), edge(Z, Y).
+'''
+query = 'reach(d, X)'
+order = "set"
+expect = { status = "ok", solutions = [] }
+
+# ---------- Negation and comparisons ----------
+
+[[case]]
+name = "dl_stratified_negation"
+modes = ["datalog"]
+program = '''
+node(a). node(b). node(c). node(d). node(e).
+edge(a, b).
+edge(b, c).
+edge(d, e).
+reach(X, Y) :- edge(X, Y).
+reach(X, Y) :- reach(X, Z), edge(Z, Y).
+unreachable(X) :- node(X), X \= a, \+ reach(a, X).
+'''
+query = 'unreachable(X)'
+order = "set"
+expect = { status = "ok", solutions = [ { X = "d" }, { X = "e" } ] }
+
+[[case]]
+name = "dl_comparison_builtins"
+modes = ["datalog", "prolog"]
+program = '''
+age(ann, 30).
+age(bob, 17).
+age(cat, 18).
+adult(X) :- age(X, A), A >= 18.
+'''
+query = 'adult(X)'
+order = "set"
+expect = { status = "ok", solutions = [ { X = "ann" }, { X = "cat" } ] }
+
+# ---------- A Theory-of-Mind story (MSN-Lite flavour), first-order false belief ----------
+
+[[case]]
+name = "dl_false_belief_sally_anne"
+modes = ["datalog", "prolog"]
+program = '''
+% Time-stamped world events
+put(marble, basket, 1).
+move(marble, box, 3).
+present(sally, 1).
+present(anne, 1).
+present(anne, 3).
+
+% An agent sees an event if present at that time
+saw(A, O, C, T) :- put(O, C, T), present(A, T).
+saw(A, O, C, T) :- move(O, C, T), present(A, T).
+
+% Belief = the latest location the agent saw
+superseded(A, O, T) :- saw(A, O, _, T), saw(A, O, _, T2), T2 > T.
+believes(A, O, C) :- saw(A, O, C, T), \+ superseded(A, O, T).
+'''
+query = 'believes(A, marble, C)'
+order = "set"
+expect = { status = "ok", solutions = [ { A = "sally", C = "basket" }, { A = "anne", C = "box" } ] }
+
+# ---------- Datalog rejections: Prolog habits that are not Datalog ----------
+
+[[case]]
+name = "dl_reject_unstratified_negation"
+modes = ["datalog"]
+program = '''
+q(a).
+p(X) :- q(X), \+ r(X).
+r(X) :- q(X), \+ p(X).
+'''
+query = 'p(X)'
+expect = { status = "error", category = "unstratified_negation" }
+
+[[case]]
+name = "dl_reject_unsafe_head_variable"
+modes = ["datalog"]
+program = '''
+person(ann).
+likes(X, Y) :- person(X).
+'''
+query = 'likes(ann, Y)'
+expect = { status = "error", category = "unsafe_rule" }
+
+[[case]]
+name = "dl_reject_unsafe_negated_variable"
+modes = ["datalog"]
+program = '''
+p(a).
+q(b).
+r(X) :- p(X), \+ q(Y).
+'''
+query = 'r(X)'
+expect = { status = "error", category = "unsafe_rule" }
+
+[[case]]
+name = "dl_reject_compound_term"
+modes = ["datalog"]
+program = '''
+holds(f(a)).
+'''
+query = 'holds(X)'
+expect = { status = "error", category = "unsupported_construct" }
+
+[[case]]
+name = "dl_reject_list"
+modes = ["datalog"]
+program = '''
+path([a, b, c]).
+'''
+query = 'path(X)'
+expect = { status = "error", category = "unsupported_construct" }
+
+[[case]]
+name = "dl_reject_cut"
+modes = ["datalog"]
+program = '''
+q(a).
+q(b).
+first(X) :- q(X), !.
+'''
+query = 'first(X)'
+expect = { status = "error", category = "unsupported_construct" }
+
+[[case]]
+name = "dl_reject_arithmetic"
+modes = ["datalog"]
+program = '''
+num(1).
+next(X, Y) :- num(X), Y is X + 1.
+'''
+query = 'next(1, Y)'
+expect = { status = "error", category = "unsupported_construct" }
+
+# ---------- Syntax errors (both modes) ----------
+
+[[case]]
+name = "syntax_error_line_number"
+modes = ["datalog", "prolog"]
+program = '''
+p(a).
+q(b).
+r(c d).
+'''
+query = 'p(X)'
+expect = { status = "error", category = "syntax_error", line = 3 }

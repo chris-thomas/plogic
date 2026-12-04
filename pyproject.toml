@@ -1,0 +1,38 @@
+[build-system]
+requires = ["setuptools>=77"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "plogic"
+dynamic = ["version"]
+description = "A small, dependency-free Prolog and Datalog engine for Python, built as an exact verifier"
+readme = "README.md"
+requires-python = ">=3.11"
+license = "Apache-2.0"
+authors = [{name = "Chris Thomas", email = "cdt@christhomas.co.uk"}]
+classifiers = ["Programming Language :: Python :: 3", "Programming Language :: Python :: 3 :: Only"]
+dependencies = []
+
+[project.optional-dependencies]
+dev = ["fastship"]
+
+[project.urls]
+Homepage = "https://github.com/chris-thomas/plogic"
+Documentation = "https://chris-thomas.github.io/plogic/"
+Repository = "https://github.com/chris-thomas/plogic"
+Issues = "https://github.com/chris-thomas/plogic/issues"
+
+[project.entry-points.fastship]
+plogic = "plogic._modidx:d"
+
+[tool.setuptools.dynamic]
+version = { attr = "plogic.__version__" }
+
+[tool.setuptools.packages.find]
+include = ["plogic"]
+
+[tool.setuptools.package-data]
+plogic = ["*.pl"]
+
+[project.scripts]
+plogic = "plogic.cli:main"

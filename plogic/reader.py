@@ -1,0 +1,315 @@
+"""Tokenizer and operator-precedence parser for standard Prolog syntax.
+
+>>> from .writer import fmt
+>>> fmt(read_term('X = f(a, [1, 2 | T]), \\\\+ g(-1)'))
+'_=f(a,[1,2|_]),\\\\+g(-1)'
+>>> [fmt(c.term) for c in read_program('p(a).\\nq(X) :- p(X).')]
+['p(a)', 'q(_):-p(_)']
+
+Errors are `PlogicError('syntax_error', ...)`, with `line` and `col` (1-based).
+"""
+from .terms import Atom, Var, Struct, NIL, mklist
+from .errors import PlogicError
+
+__all__ = ['OPS_INFIX', 'OPS_PREFIX', 'Clause', 'read_program', 'read_term', 'tokenize']
+
+# priority, type (ISO table, plus SWI's `|` and `*->`)
+OPS_INFIX = {
+    ':-': (1200, 'xfx'), '-->': (1200, 'xfx'), ';': (1100, 'xfy'), '|': (1100, 'xfy'),
+    '->': (1050, 'xfy'), '*->': (1050, 'xfy'), ',': (1000, 'xfy'),
+    '=': (700, 'xfx'), '\\=': (700, 'xfx'), '==': (700, 'xfx'), '\\==': (700, 'xfx'),
+    '@<': (700, 'xfx'), '@>': (700, 'xfx'), '@=<': (700, 'xfx'), '@>=': (700, 'xfx'),
+    '=..': (700, 'xfx'), 'is': (700, 'xfx'), '=:=': (700, 'xfx'), '=\\=': (700, 'xfx'),
+    '<': (700, 'xfx'), '>': (700, 'xfx'), '=<': (700, 'xfx'), '>=': (700, 'xfx'),
+    ':': (200, 'xfy'), '+': (500, 'yfx'), '-': (500, 'yfx'), '/\\': (500, 'yfx'), '\\/': (500, 'yfx'),
+    'xor': (500, 'yfx'), '*': (400, 'yfx'), '/': (400, 'yfx'), '//': (400, 'yfx'), 'rem': (400, 'yfx'),
+    'mod': (400, 'yfx'), 'div': (400, 'yfx'), '<<': (400, 'yfx'), '>>': (400, 'yfx'),
+    '**': (200, 'xfx'), '^': (200, 'xfy'),
+}
+OPS_PREFIX = {':-': (1200, 'fx'), '?-': (1200, 'fx'), '\\+': (900, 'fy'), '-': (200, 'fy'),
+              '+': (200, 'fy'), '\\': (200, 'fy')}
+
+SYMBOL_CHARS = set('#$&*+-./:<=>?@^~\\')
+ALNUM = set('abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_')
+DIGITS = set('0123456789')
+ESCAPES = {'n': '\n', 't': '\t', 'r': '\r', 'a': '\a', 'b': '\b', 'f': '\f', 'v': '\v', '0': '\0',
+           '\\': '\\', "'": "'", '"': '"', '`': '`', 'e': '\x1b', 's': ' '}
+
+
+class Token:
+    __slots__ = ('kind', 'val', 'line', 'col', 'layout', 'pos')
+    def __init__(self, kind, val, line, col, layout, pos):
+        self.kind, self.val, self.line, self.col, self.layout, self.pos = kind, val, line, col, layout, pos
+    def __repr__(self): return f'Token({self.kind}, {self.val!r}, {self.line}:{self.col})'
+
+
+def tokenize(src):
+    """Split `src` into tokens. Kinds: `atom`, `qatom`, `var`, `num`, `str`, `punct`, `end`, `eof`.
+
+    `layout` is True when whitespace or a comment precedes the token: `f(` is a
+    functor call, `f (` is not.
+    """
+    toks, i, n, line, lstart = [], 0, len(src), 1, 0
+    def err(msg, at=None):
+        p = i if at is None else at
+        raise PlogicError('syntax_error', msg, line=src.count('\n', 0, p) + 1, col=p - src.rfind('\n', 0, p))
+    while True:
+        layout = False
+        while i < n:  # skip layout and comments
+            c = src[i]
+            if c in ' \t\r\n': i += 1; layout = True
+            elif c == '%':
+                j = src.find('\n', i)
+                i = n if j < 0 else j
+                layout = True
+            elif c == '/' and src.startswith('/*', i):
+                j = src.find('*/', i + 2)
+                if j < 0: err('unterminated block comment')
+                i = j + 2; layout = True
+            else: break
+        line = src.count('\n', 0, i) + 1
+        col = i - src.rfind('\n', 0, i)
+        if i >= n:
+            toks.append(Token('eof', None, line, col, layout, i))
+            return toks
+        start, c = i, src[i]
+        def add(kind, val): toks.append(Token(kind, val, line, col, layout, start))
+        if c in DIGITS:
+            i, val = _number(src, i, err)
+            add('num', val)
+        elif c == '_' or c.isupper():
+            while i < n and (src[i] in ALNUM or src[i].isalnum()): i += 1
+            add('var', src[start:i])
+        elif c.isalpha():
+            while i < n and (src[i] in ALNUM or src[i].isalnum()): i += 1
+            add('atom', src[start:i])
+        elif c in "'\"`":
+            i, val = _quoted(src, i, err)
+            add('qatom' if c == "'" else 'str', val)
+        elif c in '()[]{},|':
+            i += 1
+            if c == '|' and i < n and src[i] == '|': err('`||` is not supported')
+            add('punct', c)
+        elif c in '!;':
+            i += 1
+            add('atom', c)
+        elif c in SYMBOL_CHARS:
+            while i < n and src[i] in SYMBOL_CHARS: i += 1
+            if src[start:i] == '.' and (i >= n or src[i] in ' \t\r\n%'):
+                add('end', '.')
+            else: add('atom', src[start:i])
+        else: err(f'unexpected character {c!r}')
+
+
+def _number(src, i, err):
+    n, start = len(src), i
+    if src[i] == '0' and i + 1 < n:
+        c = src[i + 1]
+        if c == "'":  # character code
+            i += 2
+            if i >= n: err('incomplete character code')
+            if src[i] == '\\':
+                if i + 1 < n and src[i + 1] in ESCAPES: return i + 2, ord(ESCAPES[src[i + 1]])
+                err('unknown escape in character code')
+            if src[i] == "'" and src.startswith("''", i): return i + 2, 39
+            return i + 1, ord(src[i])
+        base = {'x': 16, 'o': 8, 'b': 2}.get(c)
+        if base:
+            j = i + 2
+            while j < n and (src[j].isalnum() or src[j] == '_'): j += 1
+            try: return j, int(src[i + 2:j].replace('_', ''), base)
+            except ValueError: err(f'bad number {src[i:j]!r}', i)
+    def digits(j):
+        while j < n and (src[j] in DIGITS or (src[j] == '_' and j + 1 < n and src[j + 1] in DIGITS)): j += 1
+        return j
+    i = digits(i)
+    is_float = False
+    if i + 1 < n and src[i] == '.' and src[i + 1] in DIGITS:
+        i = digits(i + 1); is_float = True
+    if i < n and src[i] in 'eE':
+        j = i + 1
+        if j < n and src[j] in '+-': j += 1
+        if j < n and src[j] in DIGITS: i = digits(j); is_float = True
+    text = src[start:i].replace('_', '')
+    return i, float(text) if is_float else int(text)
+
+
+def _quoted(src, i, err):
+    q, n, start = src[i], len(src), i
+    i += 1
+    out = []
+    while True:
+        if i >= n: err('unterminated quoted text', start)
+        c = src[i]
+        if c == q:
+            if i + 1 < n and src[i + 1] == q: out.append(q); i += 2; continue
+            return i + 1, ''.join(out)
+        if c == '\\':
+            if i + 1 >= n: err('unterminated quoted text', start)
+            e = src[i + 1]
+            if e == '\n': i += 2; continue
+            if e == 'x':
+                j = src.find('\\', i + 2)
+                try: out.append(chr(int(src[i + 2:j], 16))); i = j + 1; continue
+                except ValueError: err('bad \\x escape', i)
+            if e in '01234567':
+                j = src.find('\\', i + 1)
+                try: out.append(chr(int(src[i + 1:j], 8))); i = j + 1; continue
+                except ValueError: err('bad octal escape', i)
+            if e not in ESCAPES: err(f'unknown escape \\{e}', i)
+            out.append(ESCAPES[e]); i += 2; continue
+        if c == '\n' and q == "'": err('newline in quoted atom (use \\n)', i)
+        out.append(c); i += 1
+
+
+class Clause:
+    "A clause as read: the term, its variable names, its 1-based line and its source text."
+    __slots__ = ('term', 'varnames', 'line', 'text')
+    def __init__(self, term, varnames, line, text): self.term, self.varnames, self.line, self.text = term, varnames, line, text
+
+
+TERM_END = {')', ',', '|', ']', '}'}
+
+
+class Parser:
+    def __init__(self, src, toks):
+        self.src, self.toks, self.i = src, toks, 0
+        self.varmap = {}
+
+    def peek(self): return self.toks[self.i]
+    def next(self):
+        t = self.toks[self.i]; self.i += 1
+        return t
+
+    def err(self, msg, tok=None):
+        t = tok or self.peek()
+        what = 'end of input' if t.kind == 'eof' else 'end of clause' if t.kind == 'end' else repr(self.src[t.pos:t.pos + 20].split('\n')[0])
+        raise PlogicError('syntax_error', f'{msg} (at {what})', line=t.line, col=t.col)
+
+    def expect(self, val):
+        t = self.peek()
+        if t.kind != 'punct' or t.val != val: self.err(f'expected `{val}`')
+        self.i += 1
+
+    def var(self, name):
+        if name == '_': return Var('_')
+        v = self.varmap.get(name)
+        if v is None: v = self.varmap[name] = Var(name)
+        return v
+
+    def starts_term(self, t):
+        if t.kind in ('end', 'eof'): return False
+        if t.kind == 'punct': return t.val in '([{'
+        if t.kind == 'atom' and t.val in OPS_INFIX and t.val not in OPS_PREFIX:
+            nt = self.toks[self.i + 1]  # an infix op is an operand only if a term can't follow
+            return nt.kind == 'punct' and nt.val == '(' and not nt.layout
+        return True
+
+    def parse(self, maxp, arg=False):
+        "Parse a term of priority <= maxp. In an argument (`arg`), any operator but `,` and `|` is allowed, as in SWI."
+        left, lp = self.primary(maxp)
+        while True:
+            t = self.peek()
+            if t.kind == 'atom' and t.val in OPS_INFIX: name = t.val
+            elif t.kind == 'punct' and t.val in (',', '|') and not arg: name = t.val
+            else: break
+            p, typ = OPS_INFIX[name]
+            lmax = p - 1 if typ[0] == 'x' else p
+            rmax = p - 1 if typ[2] == 'x' else p
+            if p > maxp or lp > lmax: break
+            self.i += 1
+            right, _ = self.parse(rmax, arg)
+            left, lp = Struct(';' if name == '|' else name, (left, right)), p
+        return left, lp
+
+    def args(self):
+        out = [self.parse(1200, True)[0]]
+        while self.peek().kind == 'punct' and self.peek().val == ',':
+            self.i += 1
+            out.append(self.parse(1200, True)[0])
+        self.expect(')')
+        return tuple(out)
+
+    def primary(self, maxp):
+        t = self.next()
+        k = t.kind
+        if k == 'num': return t.val, 0
+        if k == 'var': return self.var(t.val), 0
+        if k == 'str':
+            self.err('double-quoted and back-quoted text are not supported (use a quoted atom)', t)
+        if k == 'punct':
+            if t.val == '(':
+                x = self.parse(1200)[0]; self.expect(')')
+                return x, 0
+            if t.val == '[':
+                if self.peek().kind == 'punct' and self.peek().val == ']':
+                    self.i += 1
+                    return self.after_atom('[]', maxp, False)
+                items = [self.parse(999)[0]]
+                while self.peek().kind == 'punct' and self.peek().val == ',':
+                    self.i += 1
+                    items.append(self.parse(999)[0])
+                tail = NIL
+                if self.peek().kind == 'punct' and self.peek().val == '|':
+                    self.i += 1
+                    tail = self.parse(999)[0]
+                self.expect(']')
+                return mklist(items, tail), 0
+            if t.val == '{':
+                if self.peek().kind == 'punct' and self.peek().val == '}':
+                    self.i += 1
+                    return self.after_atom('{}', maxp, False)
+                x = self.parse(1200)[0]; self.expect('}')
+                return Struct('{}', (x,)), 0
+            self.err('unexpected `' + t.val + '`', t)
+        if k in ('atom', 'qatom'): return self.after_atom(t.val, maxp, k == 'atom')
+        if k == 'end': self.err('unexpected end of clause', t)
+        self.err('unexpected end of input', t)
+
+    def after_atom(self, name, maxp, can_be_op):
+        nt = self.peek()
+        if nt.kind == 'punct' and nt.val == '(' and not nt.layout:
+            self.i += 1
+            return Struct(name, self.args()), 0
+        if can_be_op and name == '-' and nt.kind == 'num' and not nt.layout:
+            self.i += 1
+            return -nt.val, 0
+        if can_be_op and name in OPS_PREFIX and self.starts_term(nt):
+            p, typ = OPS_PREFIX[name]
+            if p > maxp: p = 999
+            arg, _ = self.parse(p - 1 if typ == 'fx' else p)
+            return Struct(name, (arg,)), p
+        prec = 0
+        if can_be_op and (name in OPS_PREFIX or name in OPS_INFIX):
+            prec = max(OPS_PREFIX.get(name, (0,))[0], OPS_INFIX.get(name, (0,))[0])
+            if prec > maxp: prec = 0
+        return Atom(name), prec
+
+    def clause(self):
+        self.varmap = {}
+        start = self.peek()
+        term = self.parse(1200)[0]
+        t = self.peek()
+        if t.kind != 'end': self.err('operator expected' if t.kind != 'eof' else 'missing `.` at end of clause')
+        self.i += 1
+        return Clause(term, dict(self.varmap), start.line, self.src[start.pos:t.pos + 1])
+
+
+def read_program(src):
+    "Parse program text into a list of `Clause`s. Raises `PlogicError('syntax_error')`."
+    p = Parser(src, tokenize(src))
+    out = []
+    while p.peek().kind != 'eof': out.append(p.clause())
+    return out
+
+
+def read_term(src, varmap=None):
+    "Parse one term (a query or fact; the final `.` is optional). Fills `varmap` with name -> Var."
+    toks = tokenize(src)
+    if len(toks) >= 2 and toks[-2].kind == 'end': del toks[-2]
+    p = Parser(src, toks)
+    if p.peek().kind == 'eof': p.err('empty term')
+    term = p.parse(1200)[0]
+    if p.peek().kind != 'eof': p.err('operator expected')
+    if varmap is not None: varmap.update(p.varmap)
+    return term
