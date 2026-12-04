@@ -8,6 +8,7 @@
 
 Errors are `PlogicError('syntax_error', ...)`, with `line` and `col` (1-based).
 """
+import re
 from .terms import Atom, Var, Struct, NIL, mklist
 from .errors import PlogicError
 
@@ -52,7 +53,7 @@ def tokenize(src):
     toks, i, n, line, lstart = [], 0, len(src), 1, 0
     def err(msg, at=None):
         p = i if at is None else at
-        raise PlogicError('syntax_error', msg, line=src.count('\n', 0, p) + 1, col=p - src.rfind('\n', 0, p))
+        raise PlogicError('syntax_error', msg, line=src.count('\n', 0, p) + 1, col=p - src.rfind('\n', 0, p), pos=p)
     while True:
         layout = False
         while i < n:  # skip layout and comments
@@ -158,7 +159,7 @@ def _quoted(src, i, err):
                 except ValueError: err('bad octal escape', i)
             if e not in ESCAPES: err(f'unknown escape \\{e}', i)
             out.append(ESCAPES[e]); i += 2; continue
-        if c == '\n' and q == "'": err('newline in quoted atom (use \\n)', i)
+        if c == '\n' and q == "'": err('quoted atom is not closed on this line (close it with `\'`, or write `\\n` for a newline)', start)
         out.append(c); i += 1
 
 
@@ -183,8 +184,8 @@ class Parser:
 
     def err(self, msg, tok=None):
         t = tok or self.peek()
-        what = 'end of input' if t.kind == 'eof' else 'end of clause' if t.kind == 'end' else repr(self.src[t.pos:t.pos + 20].split('\n')[0])
-        raise PlogicError('syntax_error', f'{msg} (at {what})', line=t.line, col=t.col)
+        near = 'the end of the input' if t.kind == 'eof' else 'the end of the clause' if t.kind == 'end' else f'`{_tok_text(self.src, t)}`'
+        raise PlogicError('syntax_error', msg, line=t.line, col=t.col, pos=t.pos, near=near)
 
     def expect(self, val):
         t = self.peek()
@@ -227,7 +228,8 @@ class Parser:
         while self.peek().kind == 'punct' and self.peek().val == ',':
             self.i += 1
             out.append(self.parse(1200, True)[0])
-        self.expect(')')
+        if not (self.peek().kind == 'punct' and self.peek().val == ')'): self.err('expected `,` or `)`')
+        self.i += 1
         return tuple(out)
 
     def primary(self, maxp):
@@ -253,7 +255,9 @@ class Parser:
                 if self.peek().kind == 'punct' and self.peek().val == '|':
                     self.i += 1
                     tail = self.parse(1200, True)[0]
-                self.expect(']')
+                    self.expect(']')
+                elif not (self.peek().kind == 'punct' and self.peek().val == ']'): self.err('expected `,`, `|` or `]`')
+                else: self.i += 1
                 return mklist(items, tail), 0
             if t.val == '{':
                 if self.peek().kind == 'punct' and self.peek().val == '}':
@@ -263,8 +267,8 @@ class Parser:
                 return Struct('{}', (x,)), 0
             self.err('unexpected `' + t.val + '`', t)
         if k in ('atom', 'qatom'): return self.after_atom(t.val, maxp, k == 'atom')
-        if k == 'end': self.err('unexpected end of clause', t)
-        self.err('unexpected end of input', t)
+        if k == 'end': self.err('a term is missing', t)
+        self.err('the input ends inside a term', t)
 
     def after_atom(self, name, maxp, can_be_op):
         nt = self.peek()
@@ -290,26 +294,82 @@ class Parser:
         start = self.peek()
         term = self.parse(1200)[0]
         t = self.peek()
-        if t.kind != 'end': self.err('operator expected' if t.kind != 'eof' else 'missing `.` at end of clause')
+        if t.kind != 'end': self.err('operator expected' if t.kind != 'eof' else 'missing `.` at the end of the clause')
         self.i += 1
         return Clause(term, dict(self.varmap), start.line, self.src[start.pos:t.pos + 1])
 
 
+def _tok_text(src, t):
+    "Source text of token `t`, as written (quoted text keeps its quotes)."
+    def stop(*a): raise ValueError
+    try:
+        if t.kind in ('qatom', 'str'): return src[t.pos:_quoted(src, t.pos, stop)[0]]
+        if t.kind == 'num': return src[t.pos:_number(src, t.pos, stop)[0]]
+    except ValueError: return src[t.pos:t.pos + 20]
+    return t.val
+
+
+_END = re.compile(r'\.(?=\s|%|$)')
+
+
+def _clause_text(src, start, pos):
+    "The clause around offset `pos`: from `start` (or the previous clause end) to the next end `.`."
+    if start is None:
+        ends = [m.end() for m in _END.finditer(src, 0, pos)]
+        start = ends[-1] if ends else 0
+        lines = src[start:pos].split('\n')
+        while len(lines) > 1 and (not lines[0].strip() or lines[0].lstrip().startswith('%')): lines.pop(0)
+        start = pos - len('\n'.join(lines))
+    m = _END.search(src, max(pos, start))
+    text = ' '.join(src[start:m.end() if m else len(src)].split())
+    return text if len(text) <= 160 else text[:157] + '...'
+
+
+def _locate(e, src, start, query=False):
+    "Rewrite a syntax error to quote the clause (or query), as teacher-model feedback."
+    pos, near = e.info.pop('pos', None), e.info.pop('near', None)
+    if pos is None: return e
+    at = f" at {near}" if near else ''
+    if query:
+        e.info.pop('line', None)
+        e.message = f"query `{' '.join(src.split())}` has a syntax error{at} (column {e.info['col']}): {e.message}"
+    else:
+        clause = _clause_text(src, start, pos)
+        e.info['clause'] = clause
+        e.message = f"line {e.info['line']}: `{clause}` has a syntax error{at} (column {e.info['col']}): {e.message}"
+    e.args = (e.message,)
+    return e
+
+
 def read_program(src):
-    "Parse program text into a list of `Clause`s. Raises `PlogicError('syntax_error')`."
-    p = Parser(src, tokenize(src))
+    """Parse program text into a list of `Clause`s. Raises `PlogicError('syntax_error')`.
+
+    The message quotes the clause, as Datalog check messages do:
+
+    >>> try: read_program('p(a).\\nr(c d).')
+    ... except PlogicError as e: print(e.message)
+    line 2: `r(c d).` has a syntax error at `d` (column 5): expected `,` or `)`
+    """
+    try: toks = tokenize(src)
+    except PlogicError as e: raise _locate(e, src, None) from None
+    p = Parser(src, toks)
     out = []
-    while p.peek().kind != 'eof': out.append(p.clause())
+    while p.peek().kind != 'eof':
+        start = p.peek().pos
+        try: out.append(p.clause())
+        except PlogicError as e: raise _locate(e, src, start) from None
     return out
 
 
 def read_term(src, varmap=None):
     "Parse one term (a query or fact; the final `.` is optional). Fills `varmap` with name -> Var."
-    toks = tokenize(src)
-    if len(toks) >= 2 and toks[-2].kind == 'end': del toks[-2]
-    p = Parser(src, toks)
-    if p.peek().kind == 'eof': p.err('empty term')
-    term = p.parse(1200)[0]
-    if p.peek().kind != 'eof': p.err('operator expected')
+    try:
+        toks = tokenize(src)
+        if len(toks) >= 2 and toks[-2].kind == 'end': del toks[-2]
+        p = Parser(src, toks)
+        if p.peek().kind == 'eof': p.err('empty term')
+        term = p.parse(1200)[0]
+        if p.peek().kind != 'eof': p.err('operator expected')
+    except PlogicError as e: raise _locate(e, src, None, query=True) from None
     if varmap is not None: varmap.update(p.varmap)
     return term

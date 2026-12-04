@@ -38,3 +38,23 @@ def test_comments_and_lines():
 def test_syntax_error_lines(src, line):
     with pytest.raises(PlogicError) as e: read_program(src)
     assert e.value.category == 'syntax_error' and e.value.info['line'] == line
+
+
+@pytest.mark.parametrize('src,clause,msg', [
+    ('p(a).\nq(b).\nr(c d).\n', 'r(c d).', "line 3: `r(c d).` has a syntax error at `d` (column 5): expected `,` or `)`"),
+    ('p(a).\n% note\np(\'abc).\nq(b).\n', "p('abc).", "line 3: `p('abc).` has a syntax error (column 3): quoted atom is not closed"),
+    ('ok.\np :-\n  q(X,\n    "s").', 'p :- q(X, "s").', 'line 4: `p :- q(X, "s").` has a syntax error at `"s"` (column 5)'),
+    ('p(a) q(b).', 'p(a) q(b).', 'line 1: `p(a) q(b).` has a syntax error at `q` (column 6): operator expected'),
+    ('p(b', 'p(b', 'line 1: `p(b` has a syntax error at the end of the input (column 4)'),
+])
+def test_syntax_error_quotes_clause(src, clause, msg):
+    "Like Datalog check errors, syntax errors quote the clause, for teacher-model feedback."
+    with pytest.raises(PlogicError) as e: read_program(src)
+    assert e.value.info['clause'] == clause and e.value.message.startswith(msg)
+    assert str(e.value) == e.value.message
+
+
+def test_query_syntax_error():
+    from plogic import check
+    assert check('', 'X = f(1 2)').error == {'category': 'syntax_error', 'col': 9,
+        'message': 'query `X = f(1 2)` has a syntax error at `2` (column 9): expected `,` or `)`'}

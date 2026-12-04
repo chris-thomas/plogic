@@ -178,11 +178,7 @@ class Engine:
 
     def _parse_query(self, q):
         varmap = {}
-        try: goal = read_term(q, varmap)
-        except PlogicError as e:
-            e.info.pop('line', None); e.info.pop('col', None)
-            e.message = 'in query: ' + e.message
-            raise
+        goal = read_term(q, varmap)
         return goal, {k: v for k, v in varmap.items() if not k.startswith('_')}
 
     def _solve(self, q, max_steps, max_depth, trace, max_trace_events, out):

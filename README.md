@@ -51,7 +51,7 @@ Error messages name the clause, so a model can learn from them:
 
 | Category | When |
 | --- | --- |
-| `syntax_error` | parse failure (with `line` and `col`) |
+| `syntax_error` | parse failure, quoting the clause (with `line`, `col` and `clause`) |
 | `existence_error` | unknown predicate (with `predicate`, e.g. `foo/1`) |
 | `instantiation_error`, `type_error`, `evaluation_error` | ISO runtime errors, e.g. `X is Y + 1`, `X is foo + 1`, `X is 1 // 0` |
 | `unsupported_construct` | Datalog mode: compound terms, lists, cut, `is`, `;`, `->`, `findall`, ... |
