@@ -254,6 +254,58 @@ def gen_datalog(r):
     return 'datalog', '\n'.join(prog), q, [f'{x}/{DL_HEADS[x]}' for x in heads]
 
 
+TB_RULES = {  # Prolog-only tabled programs, beyond the Datalog bank
+    'fib': (['fib(0, 0).', 'fib(1, 1).', 'fib(N, F) :- N > 1, A is N - 1, B is N - 2, fib(A, FA), fib(B, FB), F is FA + FB.'], {'fib': 2}),
+    'dist': (['dist(X, Y, 1) :- e(X, Y).', 'dist(X, Y, D) :- dist(X, Z, D0), D0 < 4, e(Z, Y), D is D0 + 1.'], {'dist': 3}),
+    'parity': (['ev(X, X) :- n(X).', 'ev(X, Y) :- od(X, Z), e(Z, Y).', 'od(X, Y) :- ev(X, Z), e(Z, Y).'], {'ev': 2, 'od': 2}),
+    'firstc': (['fc(X, Y) :- e(X, Y), !.', 'fc(X, Y) :- n(X), Y = none.'], {'fc': 2}),
+    'nonground': (['pv(X, f(Y, Z)) :- e(X, Y).', 'pv(X, f(X, _)) :- n(X).'], {'pv': 2}),
+    'lists': (['wlk(X, [X]).', 'wlk(X, [X|P]) :- e(X, Y), wlk(Y, P), length(P, L), L < 4.'], {'wlk': 2}),
+    'throw': (['bad(X) :- r(X, Y), Y == X, throw(cycle).', 'bad(X) :- n(X).'], {'bad': 1}),  # which cycle is found first is implementation-defined
+}
+
+
+def gen_tabling(r):
+    "Tabled Prolog: left, right and mutual recursion over cyclic graphs, arithmetic, cut, non-ground answers, exceptions."
+    big = r.random() < 0.2  # larger graphs give larger strongly connected components of tables
+    nodes = [f'v{i}' for i in range(r.randint(10, 25))] if big else list('abcdef')[:r.randint(3, 6)]
+    prog = [f'n({x}).' for x in nodes]
+    prog += [f'e({r.choice(nodes)}, {r.choice(nodes)}).' for _ in range(r.randint(len(nodes), 3 * len(nodes)) if big else r.randint(3, 9))]
+    prog += [f'w({x}, {r.randint(0, 6)}).' for x in r.sample(nodes, r.randint(1, len(nodes)))]
+    heads = {}
+    if r.random() < 0.6:
+        picks = r.sample(list(DL_RULES), r.randint(1, 3))
+        if any(p in DL_NEEDS_R for p in picks) and not any(p.startswith('r_') for p in picks): picks.append('r_left')
+        rs = [p for p in picks if p.startswith('r_')]
+        picks = [p for p in picks if not p.startswith('r_')] + rs[:1]
+        for p in picks:
+            prog += DL_RULES[p]
+            for c in DL_RULES[p]: h = re.match(r'(\w+)\(', c).group(1); heads[h] = DL_HEADS[h]
+    else:
+        k = r.choice(list(TB_RULES))
+        rules, hs = TB_RULES[k]
+        if k == 'throw': rules = DL_RULES[r.choice(['r_left', 'r_right', 'r_double'])] + rules; hs = {**hs, 'r': 2}
+        prog += rules; heads.update(hs)
+    tabled = [h for h in heads if r.random() < 0.85 or h in ('r', 'ev', 'od', 'dist', 'wlk')] or [r.choice(list(heads))]
+    decl = ':- table ' + ', '.join(f'{h}/{heads[h]}' for h in tabled) + '.'
+    if r.random() < 0.2: prog.append(decl)  # a declaration applies to the whole text
+    else: prog.insert(0, decl)
+    h = r.choice(list(heads))
+    vals = nodes + ([str(r.randint(0, 40))] if h == 'fib' else [])
+    def call():
+        if h == 'fib': return f'fib({r.choice([str(r.randint(0, 60)), "N"])}, F)'
+        return f'{h}({", ".join(r.choice(vals) if r.random() < 0.35 else "XYZ"[i] for i in range(heads[h]))})'
+    k = r.random()
+    if h == 'pv' and 0.5 <= k < 0.8: k = 0  # its answers keep variables, and their standard order is implementation-defined
+    if k < 0.5: q = call()
+    elif k < 0.7: c = call(); q = f'findall({c}, {c}, _L), msort(_L, L)'
+    elif k < 0.8: q = f'findall(t, {call()}, _L), length(_L, N)'
+    elif k < 0.9: q = f'\\+ {call()}'
+    else: q = f'{call()}, {call()}'
+    if 'bad' in heads: q = f'catch(({q}), cycle, C = caught)'
+    return 'prolog', '\n'.join(prog), q, []
+
+
 def gen_dynamic(r):
     g = Gen(r)
     vals = [A('a'), A('b'), 1, 2, S('f', A('a'))]
@@ -413,7 +465,8 @@ def gen_recursion(r):
 
 GENERATORS = {'unify': gen_unify, 'arith': gen_arith, 'control': gen_control, 'lists': gen_lists,
               'datalog': gen_datalog, 'dynamic': gen_dynamic, 'catch': gen_catch, 'strings': gen_strings,
-              'terms': gen_terms, 'atoms': gen_atoms, 'order': gen_order, 'recursion': gen_recursion}
+              'terms': gen_terms, 'atoms': gen_atoms, 'order': gen_order, 'recursion': gen_recursion, 'tabling': gen_tabling}
+SET_KINDS = {'tabling'}  # Prolog kinds whose answers come back in an implementation-defined order (SWI's answer tries)
 
 
 def make_cases(n, seed, kinds, only=None):
@@ -423,7 +476,8 @@ def make_cases(n, seed, kinds, only=None):
         kind = kinds[i % len(kinds)]
         r = random.Random(f'{seed}:{i}')
         mode, prog, q, tabled = GENERATORS[kind](r)
-        out.append(dict(id=f'{seed}_{i}', kind=kind, mode=mode, program=prog, query=q, tabled=tabled))
+        out.append(dict(id=f'{seed}_{i}', kind=kind, mode=mode, program=prog, query=q, tabled=tabled,
+                        order='set' if mode == 'datalog' or kind in SET_KINDS else 'exact'))
     return out
 
 
@@ -435,7 +489,7 @@ def run_plogic(c):
                 message=(r.error or {}).get('message'))
 
 
-def _max(c): return MAX_DATALOG if c['mode'] == 'datalog' else MAX_SOLUTIONS
+def _max(c): return MAX_DATALOG if c.get('order') == 'set' else MAX_SOLUTIONS  # a set must be compared whole
 
 
 def _pl_string(s): return '"' + s.replace('\\', '\\\\').replace('"', '\\"').replace('\n', '\\n') + '"'
@@ -522,7 +576,7 @@ def compare(c, p, s):
         return f"status: plogic {p['status']}/{p['category']} vs swi {s['status']}/{s['category']}"
     norm = lambda sols: [{k: _strip_context(v) for k, v in sol.items()} for sol in sols]
     ps, ss = norm(p['solutions']), norm(s['solutions'])
-    if c['mode'] == 'datalog': ps, ss = sorted(map(json.dumps, ps)), sorted(map(json.dumps, ss))
+    if c.get('order') == 'set': ps, ss = sorted(map(json.dumps, ps)), sorted(map(json.dumps, ss))
     if ps != ss: return 'solution count' if len(ps) != len(ss) else 'solution text'
     return None
 
@@ -543,7 +597,7 @@ def to_toml(c, s):
     exp = f'status = "{s["status"]}"' + (f', category = "{s["category"]}"' if s['category'] else '') + f', solutions = [ {sols} ]'
     lines = ['[[case]]', f'name = "gen_{c["kind"]}_{c["id"]}"', f'modes = ["{c["mode"]}"]', f'program = {lit(c["program"])}',
              f'query = {lit(c["query"])}', f'options = {{ max_solutions = {_max(c)} }}']
-    if c['mode'] == 'datalog': lines.append('order = "set"')
+    if c.get('order') == 'set': lines.append('order = "set"')
     if strip: lines.append('strip_context = true')
     lines.append(f'expect = {{ {exp} }}')
     return '\n'.join(lines) + '\n'

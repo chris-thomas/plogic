@@ -48,4 +48,4 @@ def test_case(case, mode):
 def test_all_cases_collected():
     names = {c['name'] for c, _ in CASES}
     assert len({n for n in names if not n.startswith('gen_')}) == 90  # hand-written
-    assert len({n for n in names if n.startswith('gen_')}) == 480  # tools/difftest.py --emit, checked against SWI
+    assert len({n for n in names if n.startswith('gen_')}) == 520  # tools/difftest.py --emit, checked against SWI

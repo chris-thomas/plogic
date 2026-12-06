@@ -176,8 +176,9 @@ A Python predicate receives atoms as `str`, numbers as numbers, proper lists as 
 
 - **Control:** `,` `;` `->` `\+` `!` `call/1..8` `true` `fail` `false` `catch/3` `throw/1`. Cut is local to its clause, and opaque in `\+`, `call/N`, `findall/3` and `catch/3`.
 - **Dynamic database:** `assertz/1` `asserta/1` `assert/1` `retract/1` `retractall/1` `clause/2` `abolish/1`, with the ISO logical update view: a running call doesn't see clauses added or removed after it started. Predicates created by `assert*` or `retractall`, or declared with `:- dynamic f/1.`, are dynamic. Consulted predicates are static, as in SWI-Prolog.
+- **Tabling:** `:- table path/2.` (or `:- table p/1, q/2.`) memoises a predicate's answers, so left recursion and cyclic graphs terminate and each subgoal is solved once. Tables last for one query, so they never go stale after `assertz` or `retract`. Answers come back in the order plogic finds them, which differs from SWI-Prolog's. Table modes (answer subsumption, such as `:- table path(_,_,min)`) and incremental tabling aren't supported. In Datalog mode, `:- table` is accepted and changes nothing, because every Datalog predicate is already evaluated to completion.
 - **Text:** `"abc"` and `` `abc` `` read as code lists (`[97,98,99]`), as in ISO and SWI-Prolog with `double_quotes=codes`.
-- **Directives:** `:- dynamic`, `:- discontiguous` and `:- set_prolog_flag(double_quotes, codes)`. Other directives are rejected, not run.
+- **Directives:** `:- table`, `:- dynamic`, `:- discontiguous` and `:- set_prolog_flag(double_quotes, codes)`. Other directives are rejected, not run.
 - **Terms and arithmetic:**
   - Comparison: `=` `\=` `==` `\==` `@<` `@>` `@=<` `@>=` `compare/3`.
   - Arithmetic: `is` `=:=` `=\=` `<` `>` `=<` `>=`, with `+ - * / // mod rem ^ ** abs min max sign gcd msb truncate float integer`. Integers are unbounded, and `//`, `mod` and `rem` follow SWI's rounding and sign rules.
@@ -194,4 +195,4 @@ uv pip install -e '.[dev]'
 ship-test        # conformance cases, unit tests and docstring examples
 ```
 
-`tests/conformance/*.toml` is the specification. `tools/verify_swi.py` re-checks it against a local SWI-Prolog.
+`tests/conformance/*.toml` is the specification. `tools/verify_swi.py` re-checks it against a local SWI-Prolog. `tools/difftest.py` runs random programs and queries through plogic and SWI-Prolog and reports every disagreement; with `--emit` it appends cases on which the two agree to `tests/conformance/generated.toml`.

@@ -5450,3 +5450,1454 @@ program = ''
 query = 'atom_codes(A,[ab])'
 options = { max_solutions = 20 }
 expect = { status = "error", category = "type_error", solutions = [  ] }
+
+[[case]]
+name = "gen_tabling_100_0"
+modes = ["prolog"]
+program = '''
+:- table fib/2.
+n(a).
+n(b).
+n(c).
+n(d).
+n(e).
+n(f).
+e(d, e).
+e(c, e).
+e(d, a).
+e(a, d).
+e(d, a).
+w(a, 1).
+w(d, 5).
+w(c, 6).
+w(f, 0).
+fib(0, 0).
+fib(1, 1).
+fib(N, F) :- N > 1, A is N - 1, B is N - 2, fib(A, FA), fib(B, FB), F is FA + FB.
+'''
+query = 'findall(t, fib(N, F), _L), length(_L, N)'
+options = { max_solutions = 10000 }
+order = "set"
+expect = { status = "error", category = "instantiation_error", solutions = [  ] }
+
+[[case]]
+name = "gen_tabling_100_1"
+modes = ["prolog"]
+program = '''
+n(a).
+n(b).
+n(c).
+n(d).
+n(e).
+n(f).
+e(c, d).
+e(b, c).
+e(d, e).
+e(d, b).
+w(b, 5).
+w(a, 5).
+w(f, 5).
+w(c, 4).
+w(e, 0).
+w(d, 3).
+ev(X, X) :- n(X).
+ev(X, Y) :- od(X, Z), e(Z, Y).
+od(X, Y) :- ev(X, Z), e(Z, Y).
+:- table ev/2, od/2.
+'''
+query = 'ev(c, Y)'
+options = { max_solutions = 10000 }
+order = "set"
+expect = { status = "ok", solutions = [ { Y = "c" }, { Y = "e" }, { Y = "b" }, { Y = "d" } ] }
+
+[[case]]
+name = "gen_tabling_100_2"
+modes = ["prolog"]
+program = '''
+n(a).
+n(b).
+n(c).
+n(d).
+n(e).
+e(c, a).
+e(d, a).
+e(d, d).
+e(e, c).
+e(d, c).
+w(e, 2).
+ev(X, X) :- n(X).
+ev(X, Y) :- od(X, Z), e(Z, Y).
+od(X, Y) :- ev(X, Z), e(Z, Y).
+:- table ev/2, od/2.
+'''
+query = 'od(X, Y)'
+options = { max_solutions = 10000 }
+order = "set"
+expect = { status = "ok", solutions = [ { X = "e", Y = "c" }, { X = "d", Y = "a" }, { X = "d", Y = "d" }, { X = "d", Y = "c" }, { X = "c", Y = "a" } ] }
+
+[[case]]
+name = "gen_tabling_100_3"
+modes = ["prolog"]
+program = '''
+:- table fib/2.
+n(a).
+n(b).
+n(c).
+e(a, b).
+e(b, c).
+e(b, c).
+e(b, b).
+e(a, a).
+e(a, c).
+e(b, b).
+w(b, 1).
+fib(0, 0).
+fib(1, 1).
+fib(N, F) :- N > 1, A is N - 1, B is N - 2, fib(A, FA), fib(B, FB), F is FA + FB.
+'''
+query = 'fib(53, F), fib(6, F)'
+options = { max_solutions = 10000 }
+order = "set"
+expect = { status = "ok", solutions = [  ] }
+
+[[case]]
+name = "gen_tabling_100_4"
+modes = ["prolog"]
+program = '''
+n(a).
+n(b).
+n(c).
+n(d).
+e(d, b).
+e(d, b).
+e(c, c).
+w(b, 6).
+w(d, 1).
+w(a, 0).
+same(X) :- e(X, Y), X = Y.
+heavy(X) :- w(X, W), W > 3.
+:- table same/1, heavy/1.
+'''
+query = '\+ heavy(X)'
+options = { max_solutions = 10000 }
+order = "set"
+expect = { status = "ok", solutions = [  ] }
+
+[[case]]
+name = "gen_tabling_100_5"
+modes = ["prolog"]
+program = '''
+n(a).
+n(b).
+n(c).
+n(d).
+n(e).
+n(f).
+e(b, a).
+e(f, d).
+e(b, d).
+e(c, b).
+e(e, a).
+w(e, 6).
+w(a, 2).
+w(d, 0).
+w(f, 5).
+w(b, 6).
+fib(0, 0).
+fib(1, 1).
+fib(N, F) :- N > 1, A is N - 1, B is N - 2, fib(A, FA), fib(B, FB), F is FA + FB.
+:- table fib/2.
+'''
+query = 'fib(16, F)'
+options = { max_solutions = 10000 }
+order = "set"
+expect = { status = "ok", solutions = [ { F = "987" } ] }
+
+[[case]]
+name = "gen_tabling_100_6"
+modes = ["prolog"]
+program = '''
+n(v0).
+n(v1).
+n(v2).
+n(v3).
+n(v4).
+n(v5).
+n(v6).
+n(v7).
+n(v8).
+n(v9).
+e(v5, v3).
+e(v8, v8).
+e(v6, v4).
+e(v3, v3).
+e(v1, v7).
+e(v2, v1).
+e(v2, v9).
+e(v9, v2).
+e(v9, v1).
+e(v9, v8).
+e(v8, v2).
+e(v4, v8).
+e(v3, v3).
+e(v3, v6).
+w(v6, 3).
+w(v2, 5).
+rw(X, W) :- r(X, Y), w(Y, W), W >= 2.
+same(X) :- e(X, Y), X = Y.
+r(X, Y) :- e(X, Y).
+r(X, Y) :- r(X, Z), e(Z, Y).
+:- table rw/2, same/1, r/2.
+'''
+query = 'findall(t, rw(v5, Y), _L), length(_L, N)'
+options = { max_solutions = 10000 }
+order = "set"
+expect = { status = "ok", solutions = [ { N = "2" } ] }
+
+[[case]]
+name = "gen_tabling_100_7"
+modes = ["prolog"]
+program = '''
+:- table r/2.
+n(a).
+n(b).
+n(c).
+n(d).
+n(e).
+n(f).
+e(b, c).
+e(e, c).
+e(c, c).
+e(e, f).
+e(e, f).
+e(d, f).
+e(f, e).
+e(c, c).
+w(b, 3).
+w(d, 2).
+nr(X, Y) :- n(X), n(Y), \+ r(X, Y).
+lt(X, Y) :- w(X, A), w(Y, B), A < B.
+r(X, Y) :- e(X, Y).
+r(X, Y) :- r(X, Z), e(Z, Y).
+'''
+query = '\+ r(a, c)'
+options = { max_solutions = 10000 }
+order = "set"
+expect = { status = "ok", solutions = [ {} ] }
+
+[[case]]
+name = "gen_tabling_100_8"
+modes = ["prolog"]
+program = '''
+:- table same/1, sg/2, r/2.
+n(a).
+n(b).
+n(c).
+n(d).
+n(e).
+n(f).
+e(f, e).
+e(f, d).
+e(a, a).
+e(c, b).
+e(e, f).
+e(b, f).
+e(b, d).
+e(f, e).
+e(b, a).
+w(a, 5).
+w(f, 4).
+w(b, 6).
+w(c, 3).
+same(X) :- e(X, Y), X = Y.
+sg(X, Y) :- e(P, X), e(P, Y), X \= Y.
+r(X, Y) :- e(X, Y).
+r(X, Y) :- e(X, Z), r(Z, Y).
+'''
+query = 'findall(t, same(X), _L), length(_L, N)'
+options = { max_solutions = 10000 }
+order = "set"
+expect = { status = "ok", solutions = [ { N = "1" } ] }
+
+[[case]]
+name = "gen_tabling_100_9"
+modes = ["prolog"]
+program = '''
+:- table wlk/2.
+n(a).
+n(b).
+n(c).
+n(d).
+n(e).
+n(f).
+e(c, c).
+e(e, a).
+e(e, d).
+e(c, f).
+e(c, e).
+e(b, a).
+w(e, 4).
+wlk(X, [X]).
+wlk(X, [X|P]) :- e(X, Y), wlk(Y, P), length(P, L), L < 4.
+'''
+query = 'wlk(X, f)'
+options = { max_solutions = 10000 }
+order = "set"
+expect = { status = "ok", solutions = [  ] }
+
+[[case]]
+name = "gen_tabling_100_10"
+modes = ["prolog"]
+program = '''
+:- table fc/2.
+n(v0).
+n(v1).
+n(v2).
+n(v3).
+n(v4).
+n(v5).
+n(v6).
+n(v7).
+n(v8).
+n(v9).
+n(v10).
+n(v11).
+n(v12).
+n(v13).
+n(v14).
+n(v15).
+n(v16).
+n(v17).
+n(v18).
+n(v19).
+n(v20).
+n(v21).
+n(v22).
+n(v23).
+e(v11, v7).
+e(v0, v8).
+e(v1, v6).
+e(v22, v12).
+e(v3, v5).
+e(v2, v21).
+e(v10, v18).
+e(v8, v4).
+e(v1, v2).
+e(v14, v1).
+e(v18, v4).
+e(v20, v6).
+e(v23, v11).
+e(v5, v17).
+e(v10, v3).
+e(v17, v10).
+e(v17, v1).
+e(v2, v10).
+e(v11, v9).
+e(v11, v7).
+e(v5, v14).
+e(v20, v16).
+e(v3, v12).
+e(v4, v20).
+e(v6, v6).
+e(v12, v16).
+e(v11, v18).
+e(v3, v3).
+e(v20, v17).
+e(v22, v4).
+e(v3, v23).
+e(v9, v8).
+e(v18, v11).
+e(v6, v19).
+e(v7, v5).
+e(v1, v20).
+e(v15, v22).
+e(v22, v21).
+e(v12, v21).
+e(v11, v3).
+e(v5, v19).
+e(v23, v7).
+e(v13, v9).
+e(v4, v23).
+e(v15, v1).
+e(v8, v14).
+e(v9, v16).
+e(v22, v22).
+e(v10, v20).
+e(v14, v20).
+e(v3, v1).
+e(v10, v19).
+e(v16, v12).
+e(v16, v21).
+e(v20, v15).
+e(v13, v2).
+e(v15, v7).
+e(v4, v23).
+e(v11, v9).
+w(v3, 4).
+w(v16, 0).
+w(v5, 2).
+w(v23, 0).
+w(v0, 6).
+w(v6, 4).
+w(v2, 5).
+w(v4, 6).
+w(v22, 6).
+w(v10, 0).
+w(v12, 6).
+w(v7, 4).
+w(v9, 0).
+w(v15, 2).
+w(v14, 3).
+w(v13, 2).
+w(v20, 4).
+w(v11, 6).
+w(v17, 4).
+w(v8, 1).
+w(v19, 2).
+w(v21, 6).
+w(v18, 2).
+fc(X, Y) :- e(X, Y), !.
+fc(X, Y) :- n(X), Y = none.
+'''
+query = 'findall(t, fc(v8, Y), _L), length(_L, N)'
+options = { max_solutions = 10000 }
+order = "set"
+expect = { status = "ok", solutions = [ { N = "1" } ] }
+
+[[case]]
+name = "gen_tabling_100_11"
+modes = ["prolog"]
+program = '''
+:- table sg/2, r/2.
+n(v0).
+n(v1).
+n(v2).
+n(v3).
+n(v4).
+n(v5).
+n(v6).
+n(v7).
+n(v8).
+n(v9).
+n(v10).
+n(v11).
+n(v12).
+n(v13).
+n(v14).
+n(v15).
+e(v15, v14).
+e(v8, v14).
+e(v5, v9).
+e(v9, v2).
+e(v8, v4).
+e(v9, v9).
+e(v3, v13).
+e(v13, v3).
+e(v9, v8).
+e(v15, v11).
+e(v7, v12).
+e(v12, v10).
+e(v6, v3).
+e(v7, v4).
+e(v3, v3).
+e(v8, v13).
+e(v12, v2).
+e(v11, v4).
+e(v6, v0).
+e(v14, v11).
+e(v0, v14).
+e(v6, v5).
+e(v15, v13).
+e(v11, v12).
+e(v4, v2).
+e(v9, v13).
+e(v15, v3).
+e(v10, v4).
+e(v2, v5).
+e(v14, v10).
+e(v10, v3).
+e(v15, v9).
+e(v2, v12).
+e(v15, v11).
+e(v0, v0).
+e(v7, v13).
+e(v3, v8).
+w(v12, 5).
+w(v2, 4).
+w(v0, 1).
+w(v11, 2).
+w(v14, 6).
+w(v15, 6).
+w(v1, 2).
+w(v5, 0).
+w(v7, 4).
+w(v13, 5).
+w(v6, 2).
+w(v9, 6).
+sg(X, Y) :- e(P, X), e(P, Y), X \= Y.
+r(X, Y) :- e(X, Y).
+r(X, Y) :- r(X, Z), e(Z, Y).
+'''
+query = '\+ sg(X, v10)'
+options = { max_solutions = 10000 }
+order = "set"
+expect = { status = "ok", solutions = [  ] }
+
+[[case]]
+name = "gen_tabling_100_12"
+modes = ["prolog"]
+program = '''
+:- table r/2.
+n(a).
+n(b).
+n(c).
+n(d).
+e(d, b).
+e(a, a).
+e(a, a).
+e(a, a).
+w(a, 3).
+w(c, 5).
+r(X, Y) :- e(X, Y).
+r(X, Y) :- e(X, Z), r(Z, Y).
+'''
+query = 'r(b, c)'
+options = { max_solutions = 10000 }
+order = "set"
+expect = { status = "ok", solutions = [  ] }
+
+[[case]]
+name = "gen_tabling_100_13"
+modes = ["prolog"]
+program = '''
+:- table hasin/1, src/1, cyc/1, rw/2, r/2.
+n(a).
+n(b).
+n(c).
+n(d).
+n(e).
+e(a, d).
+e(a, d).
+e(e, c).
+e(b, e).
+e(b, e).
+e(e, a).
+w(e, 5).
+w(a, 2).
+w(d, 0).
+w(c, 3).
+w(b, 2).
+hasin(X) :- e(_, X).
+src(X) :- n(X), \+ hasin(X).
+cyc(X) :- r(X, X).
+rw(X, W) :- r(X, Y), w(Y, W), W >= 2.
+r(X, Y) :- e(X, Y).
+r(X, Y) :- r(X, Z), e(Z, Y).
+'''
+query = 'cyc(X)'
+options = { max_solutions = 10000 }
+order = "set"
+expect = { status = "ok", solutions = [  ] }
+
+[[case]]
+name = "gen_tabling_100_14"
+modes = ["prolog"]
+program = '''
+:- table pv/2.
+n(a).
+n(b).
+n(c).
+e(a, c).
+e(c, b).
+e(b, a).
+e(a, b).
+e(c, a).
+e(a, c).
+e(b, b).
+e(c, b).
+e(b, a).
+w(c, 1).
+pv(X, f(Y, Z)) :- e(X, Y).
+pv(X, f(X, _)) :- n(X).
+'''
+query = '\+ pv(X, Y)'
+options = { max_solutions = 10000 }
+order = "set"
+expect = { status = "ok", solutions = [  ] }
+
+[[case]]
+name = "gen_tabling_100_15"
+modes = ["prolog"]
+program = '''
+:- table fib/2.
+n(v0).
+n(v1).
+n(v2).
+n(v3).
+n(v4).
+n(v5).
+n(v6).
+n(v7).
+n(v8).
+n(v9).
+n(v10).
+n(v11).
+e(v10, v5).
+e(v6, v5).
+e(v1, v5).
+e(v8, v7).
+e(v7, v6).
+e(v2, v11).
+e(v2, v6).
+e(v1, v1).
+e(v11, v8).
+e(v1, v2).
+e(v7, v8).
+e(v10, v11).
+e(v6, v6).
+e(v5, v0).
+e(v6, v5).
+e(v8, v6).
+e(v9, v8).
+w(v0, 4).
+w(v4, 0).
+w(v3, 5).
+w(v1, 4).
+fib(0, 0).
+fib(1, 1).
+fib(N, F) :- N > 1, A is N - 1, B is N - 2, fib(A, FA), fib(B, FB), F is FA + FB.
+'''
+query = 'findall(fib(53, F), fib(53, F), _L), msort(_L, L)'
+options = { max_solutions = 10000 }
+order = "set"
+expect = { status = "ok", solutions = [ { L = "[fib(53,53316291173)]" } ] }
+
+[[case]]
+name = "gen_tabling_100_16"
+modes = ["prolog"]
+program = '''
+:- table dist/3.
+n(v0).
+n(v1).
+n(v2).
+n(v3).
+n(v4).
+n(v5).
+n(v6).
+n(v7).
+n(v8).
+n(v9).
+n(v10).
+n(v11).
+n(v12).
+n(v13).
+n(v14).
+n(v15).
+n(v16).
+n(v17).
+e(v3, v6).
+e(v13, v0).
+e(v6, v11).
+e(v7, v12).
+e(v9, v14).
+e(v8, v14).
+e(v9, v0).
+e(v2, v9).
+e(v17, v4).
+e(v9, v1).
+e(v3, v3).
+e(v16, v9).
+e(v17, v15).
+e(v1, v6).
+e(v12, v5).
+e(v16, v9).
+e(v14, v13).
+e(v17, v4).
+e(v0, v17).
+e(v6, v12).
+e(v17, v6).
+e(v0, v15).
+w(v13, 4).
+w(v7, 6).
+w(v2, 5).
+w(v3, 3).
+w(v1, 4).
+w(v10, 0).
+w(v12, 6).
+w(v6, 3).
+w(v9, 5).
+w(v16, 2).
+w(v11, 0).
+w(v17, 6).
+w(v5, 0).
+w(v8, 3).
+w(v0, 3).
+w(v15, 0).
+w(v14, 0).
+dist(X, Y, 1) :- e(X, Y).
+dist(X, Y, D) :- dist(X, Z, D0), D0 < 4, e(Z, Y), D is D0 + 1.
+'''
+query = 'dist(v15, Y, Z)'
+options = { max_solutions = 10000 }
+order = "set"
+expect = { status = "ok", solutions = [  ] }
+
+[[case]]
+name = "gen_tabling_100_17"
+modes = ["prolog"]
+program = '''
+n(a).
+n(b).
+n(c).
+n(d).
+e(b, c).
+e(b, b).
+e(d, a).
+e(d, d).
+e(a, b).
+e(d, a).
+e(d, a).
+w(d, 0).
+w(a, 1).
+w(b, 2).
+r(X, Y) :- e(X, Y).
+r(X, Y) :- e(X, Z), r(Z, Y).
+:- table r/2.
+'''
+query = 'r(X, a), r(d, d)'
+options = { max_solutions = 10000 }
+order = "set"
+expect = { status = "ok", solutions = [ { X = "d" } ] }
+
+[[case]]
+name = "gen_tabling_100_18"
+modes = ["prolog"]
+program = '''
+:- table fib/2.
+n(a).
+n(b).
+n(c).
+n(d).
+n(e).
+e(e, c).
+e(d, a).
+e(b, d).
+e(c, a).
+e(a, d).
+e(e, a).
+w(c, 4).
+w(a, 3).
+fib(0, 0).
+fib(1, 1).
+fib(N, F) :- N > 1, A is N - 1, B is N - 2, fib(A, FA), fib(B, FB), F is FA + FB.
+'''
+query = 'fib(24, F)'
+options = { max_solutions = 10000 }
+order = "set"
+expect = { status = "ok", solutions = [ { F = "46368" } ] }
+
+[[case]]
+name = "gen_tabling_100_19"
+modes = ["prolog"]
+program = '''
+:- table pv/2.
+n(a).
+n(b).
+n(c).
+n(d).
+n(e).
+e(c, d).
+e(a, a).
+e(a, b).
+e(c, c).
+w(b, 4).
+w(a, 5).
+w(d, 1).
+w(e, 1).
+pv(X, f(Y, Z)) :- e(X, Y).
+pv(X, f(X, _)) :- n(X).
+'''
+query = 'pv(X, Y)'
+options = { max_solutions = 10000 }
+order = "set"
+expect = { status = "ok", solutions = [ { X = "c", Y = "f(d,_)" }, { X = "c", Y = "f(c,_)" }, { X = "a", Y = "f(a,_)" }, { X = "a", Y = "f(b,_)" }, { X = "b", Y = "f(b,_)" }, { X = "d", Y = "f(d,_)" }, { X = "e", Y = "f(e,_)" } ] }
+
+[[case]]
+name = "gen_tabling_100_20"
+modes = ["prolog"]
+program = '''
+:- table heavy/1.
+n(a).
+n(b).
+n(c).
+n(d).
+e(b, d).
+e(a, b).
+e(c, b).
+e(d, a).
+e(d, b).
+e(c, b).
+e(a, b).
+w(d, 4).
+w(c, 6).
+w(b, 0).
+w(a, 4).
+heavy(X) :- w(X, W), W > 3.
+'''
+query = 'heavy(X)'
+options = { max_solutions = 10000 }
+order = "set"
+expect = { status = "ok", solutions = [ { X = "d" }, { X = "c" }, { X = "a" } ] }
+
+[[case]]
+name = "gen_tabling_100_21"
+modes = ["prolog"]
+program = '''
+:- table rw/2, heavy/1, nr/2, r/2.
+n(a).
+n(b).
+n(c).
+n(d).
+n(e).
+n(f).
+e(e, a).
+e(c, e).
+e(a, c).
+e(b, a).
+e(a, d).
+e(c, a).
+w(e, 5).
+w(c, 1).
+w(d, 1).
+w(a, 3).
+w(b, 2).
+rw(X, W) :- r(X, Y), w(Y, W), W >= 2.
+heavy(X) :- w(X, W), W > 3.
+nr(X, Y) :- n(X), n(Y), \+ r(X, Y).
+r(X, Y) :- e(X, Y).
+r(X, Y) :- r(X, Z), e(Z, Y).
+'''
+query = 'findall(r(d, Y), r(d, Y), _L), msort(_L, L)'
+options = { max_solutions = 10000 }
+order = "set"
+expect = { status = "ok", solutions = [ { L = "[]" } ] }
+
+[[case]]
+name = "gen_tabling_100_22"
+modes = ["prolog"]
+program = '''
+:- table sg/2, r/2.
+n(a).
+n(b).
+n(c).
+e(a, a).
+e(b, c).
+e(c, c).
+e(a, a).
+e(c, b).
+w(a, 3).
+sg(X, Y) :- e(P, X), e(P, Y), X \= Y.
+r(X, Y) :- e(X, Y).
+r(X, Y) :- e(X, Z), r(Z, Y).
+'''
+query = 'findall(t, r(a, Y), _L), length(_L, N)'
+options = { max_solutions = 10000 }
+order = "set"
+expect = { status = "ok", solutions = [ { N = "1" } ] }
+
+[[case]]
+name = "gen_tabling_100_23"
+modes = ["prolog"]
+program = '''
+:- table dist/3.
+n(a).
+n(b).
+n(c).
+n(d).
+n(e).
+n(f).
+e(a, d).
+e(a, f).
+e(d, c).
+e(d, e).
+e(e, d).
+e(c, c).
+e(e, a).
+e(d, f).
+e(c, a).
+w(a, 2).
+w(d, 1).
+w(b, 2).
+dist(X, Y, 1) :- e(X, Y).
+dist(X, Y, D) :- dist(X, Z, D0), D0 < 4, e(Z, Y), D is D0 + 1.
+'''
+query = '\+ dist(X, f, Z)'
+options = { max_solutions = 10000 }
+order = "set"
+expect = { status = "ok", solutions = [  ] }
+
+[[case]]
+name = "gen_tabling_100_24"
+modes = ["prolog"]
+program = '''
+:- table cyc/1, r/2.
+n(a).
+n(b).
+n(c).
+n(d).
+e(a, c).
+e(b, d).
+e(a, c).
+w(c, 1).
+w(b, 4).
+w(a, 4).
+w(d, 6).
+nr(X, Y) :- n(X), n(Y), \+ r(X, Y).
+cyc(X) :- r(X, X).
+r(X, Y) :- e(X, Y).
+r(X, Y) :- r(X, Z), e(Z, Y).
+'''
+query = 'nr(X, Y)'
+options = { max_solutions = 10000 }
+order = "set"
+expect = { status = "ok", solutions = [ { X = "a", Y = "a" }, { X = "a", Y = "b" }, { X = "a", Y = "d" }, { X = "b", Y = "a" }, { X = "b", Y = "b" }, { X = "b", Y = "c" }, { X = "c", Y = "a" }, { X = "c", Y = "b" }, { X = "c", Y = "c" }, { X = "c", Y = "d" }, { X = "d", Y = "a" }, { X = "d", Y = "b" }, { X = "d", Y = "c" }, { X = "d", Y = "d" } ] }
+
+[[case]]
+name = "gen_tabling_100_25"
+modes = ["prolog"]
+program = '''
+n(a).
+n(b).
+n(c).
+n(d).
+n(e).
+n(f).
+e(a, a).
+e(f, b).
+e(e, a).
+w(c, 0).
+w(d, 3).
+w(a, 1).
+same(X) :- e(X, Y), X = Y.
+r(X, Y) :- e(X, Y).
+r(X, Y) :- e(X, Z), r(Z, Y).
+:- table same/1, r/2.
+'''
+query = 'same(X)'
+options = { max_solutions = 10000 }
+order = "set"
+expect = { status = "ok", solutions = [ { X = "a" } ] }
+
+[[case]]
+name = "gen_tabling_100_26"
+modes = ["prolog"]
+program = '''
+:- table bad/1, r/2.
+n(a).
+n(b).
+n(c).
+n(d).
+n(e).
+n(f).
+e(a, f).
+e(a, c).
+e(c, c).
+e(e, f).
+w(f, 2).
+r(X, Y) :- e(X, Y).
+r(X, Y) :- e(X, Z), r(Z, Y).
+bad(X) :- r(X, Y), Y == X, throw(cycle).
+bad(X) :- n(X).
+'''
+query = 'catch((r(X, Y), r(X, Y)), cycle, C = caught)'
+options = { max_solutions = 10000 }
+order = "set"
+expect = { status = "ok", solutions = [ { X = "a", Y = "f" }, { X = "a", Y = "c" }, { X = "c", Y = "c" }, { X = "e", Y = "f" } ] }
+
+[[case]]
+name = "gen_tabling_100_27"
+modes = ["prolog"]
+program = '''
+n(a).
+n(b).
+n(c).
+n(d).
+n(e).
+n(f).
+e(b, a).
+e(b, a).
+e(a, b).
+e(f, c).
+e(a, a).
+e(a, e).
+w(e, 2).
+ev(X, X) :- n(X).
+ev(X, Y) :- od(X, Z), e(Z, Y).
+od(X, Y) :- ev(X, Z), e(Z, Y).
+:- table ev/2, od/2.
+'''
+query = 'od(d, Y), od(X, Y)'
+options = { max_solutions = 10000 }
+order = "set"
+expect = { status = "ok", solutions = [  ] }
+
+[[case]]
+name = "gen_tabling_100_28"
+modes = ["prolog"]
+program = '''
+:- table dist/3.
+n(a).
+n(b).
+n(c).
+n(d).
+n(e).
+n(f).
+e(b, e).
+e(c, d).
+e(a, e).
+e(f, b).
+e(c, f).
+e(d, c).
+w(d, 1).
+w(b, 0).
+w(e, 3).
+w(f, 1).
+w(a, 6).
+dist(X, Y, 1) :- e(X, Y).
+dist(X, Y, D) :- dist(X, Z, D0), D0 < 4, e(Z, Y), D is D0 + 1.
+'''
+query = 'dist(X, Y, Z), dist(X, Y, Z)'
+options = { max_solutions = 10000 }
+order = "set"
+expect = { status = "ok", solutions = [ { X = "b", Y = "e", Z = "1" }, { X = "c", Y = "d", Z = "1" }, { X = "c", Y = "d", Z = "3" }, { X = "c", Y = "f", Z = "1" }, { X = "c", Y = "f", Z = "3" }, { X = "c", Y = "b", Z = "2" }, { X = "c", Y = "b", Z = "4" }, { X = "c", Y = "c", Z = "2" }, { X = "c", Y = "c", Z = "4" }, { X = "c", Y = "e", Z = "3" }, { X = "a", Y = "e", Z = "1" }, { X = "f", Y = "b", Z = "1" }, { X = "f", Y = "e", Z = "2" }, { X = "d", Y = "c", Z = "1" }, { X = "d", Y = "c", Z = "3" }, { X = "d", Y = "d", Z = "2" }, { X = "d", Y = "d", Z = "4" }, { X = "d", Y = "f", Z = "2" }, { X = "d", Y = "f", Z = "4" }, { X = "d", Y = "b", Z = "3" }, { X = "d", Y = "e", Z = "4" } ] }
+
+[[case]]
+name = "gen_tabling_100_29"
+modes = ["prolog"]
+program = '''
+:- table nr/2, r/2.
+n(a).
+n(b).
+n(c).
+n(d).
+n(e).
+n(f).
+e(e, a).
+e(f, b).
+e(a, e).
+w(b, 2).
+w(a, 2).
+w(d, 1).
+w(f, 4).
+w(c, 3).
+nr(X, Y) :- n(X), n(Y), \+ r(X, Y).
+r(X, Y) :- e(X, Y).
+r(X, Y) :- r(X, Z), e(Z, Y).
+'''
+query = 'findall(nr(X, e), nr(X, e), _L), msort(_L, L)'
+options = { max_solutions = 10000 }
+order = "set"
+expect = { status = "ok", solutions = [ { L = "[nr(b,e),nr(c,e),nr(d,e),nr(f,e)]" } ] }
+
+[[case]]
+name = "gen_tabling_100_30"
+modes = ["prolog"]
+program = '''
+:- table nr/2, r/2.
+n(a).
+n(b).
+n(c).
+n(d).
+n(e).
+n(f).
+e(e, e).
+e(c, e).
+e(a, b).
+e(d, d).
+e(a, a).
+e(f, e).
+e(d, e).
+w(a, 6).
+w(d, 0).
+w(f, 2).
+w(b, 6).
+lt(X, Y) :- w(X, A), w(Y, B), A < B.
+nr(X, Y) :- n(X), n(Y), \+ r(X, Y).
+r(X, Y) :- e(X, Y).
+r(X, Y) :- e(X, Z), r(Z, Y).
+'''
+query = 'lt(b, Y)'
+options = { max_solutions = 10000 }
+order = "set"
+expect = { status = "ok", solutions = [  ] }
+
+[[case]]
+name = "gen_tabling_100_31"
+modes = ["prolog"]
+program = '''
+:- table sg/2.
+n(v0).
+n(v1).
+n(v2).
+n(v3).
+n(v4).
+n(v5).
+n(v6).
+n(v7).
+n(v8).
+n(v9).
+n(v10).
+e(v4, v4).
+e(v9, v6).
+e(v0, v0).
+e(v5, v8).
+e(v1, v3).
+e(v6, v6).
+e(v1, v10).
+e(v5, v1).
+e(v4, v10).
+e(v9, v4).
+e(v7, v5).
+e(v2, v10).
+e(v0, v2).
+e(v10, v1).
+e(v4, v10).
+e(v3, v10).
+e(v8, v0).
+e(v2, v4).
+e(v4, v10).
+e(v5, v2).
+e(v2, v9).
+e(v6, v1).
+w(v9, 4).
+w(v7, 3).
+w(v0, 4).
+w(v2, 5).
+sg(X, Y) :- e(P, X), e(P, Y), X \= Y.
+'''
+query = 'findall(sg(v7, v9), sg(v7, v9), _L), msort(_L, L)'
+options = { max_solutions = 10000 }
+order = "set"
+expect = { status = "ok", solutions = [ { L = "[]" } ] }
+
+[[case]]
+name = "gen_tabling_100_32"
+modes = ["prolog"]
+program = '''
+:- table fib/2.
+n(a).
+n(b).
+n(c).
+n(d).
+e(b, b).
+e(d, a).
+e(b, a).
+e(d, b).
+e(b, a).
+e(a, d).
+e(b, a).
+e(c, c).
+e(d, a).
+w(c, 5).
+w(a, 0).
+w(d, 3).
+w(b, 2).
+fib(0, 0).
+fib(1, 1).
+fib(N, F) :- N > 1, A is N - 1, B is N - 2, fib(A, FA), fib(B, FB), F is FA + FB.
+'''
+query = 'fib(18, F)'
+options = { max_solutions = 10000 }
+order = "set"
+expect = { status = "ok", solutions = [ { F = "2584" } ] }
+
+[[case]]
+name = "gen_tabling_100_33"
+modes = ["prolog"]
+program = '''
+:- table cyc/1, lt/2, r/2.
+n(a).
+n(b).
+n(c).
+n(d).
+n(e).
+n(f).
+e(d, c).
+e(f, a).
+e(c, f).
+e(e, f).
+w(a, 3).
+w(e, 6).
+w(b, 4).
+w(d, 6).
+w(c, 0).
+w(f, 5).
+cyc(X) :- r(X, X).
+lt(X, Y) :- w(X, A), w(Y, B), A < B.
+r(X, Y) :- e(X, Y).
+r(X, Y) :- r(X, Z), e(Z, Y).
+'''
+query = 'r(X, Y)'
+options = { max_solutions = 10000 }
+order = "set"
+expect = { status = "ok", solutions = [ { X = "d", Y = "c" }, { X = "d", Y = "f" }, { X = "d", Y = "a" }, { X = "f", Y = "a" }, { X = "c", Y = "f" }, { X = "c", Y = "a" }, { X = "e", Y = "f" }, { X = "e", Y = "a" } ] }
+
+[[case]]
+name = "gen_tabling_100_34"
+modes = ["prolog"]
+program = '''
+:- table sym/2, lt/2.
+n(v0).
+n(v1).
+n(v2).
+n(v3).
+n(v4).
+n(v5).
+n(v6).
+n(v7).
+n(v8).
+n(v9).
+n(v10).
+n(v11).
+n(v12).
+n(v13).
+n(v14).
+e(v14, v10).
+e(v11, v5).
+e(v8, v2).
+e(v9, v0).
+e(v7, v7).
+e(v0, v14).
+e(v14, v4).
+e(v6, v7).
+e(v7, v9).
+e(v5, v2).
+e(v9, v6).
+e(v2, v0).
+e(v10, v5).
+e(v12, v2).
+e(v6, v5).
+e(v12, v2).
+e(v13, v8).
+e(v5, v1).
+e(v14, v13).
+e(v10, v9).
+e(v11, v3).
+e(v11, v5).
+e(v12, v4).
+e(v0, v6).
+e(v10, v12).
+e(v11, v7).
+e(v12, v10).
+e(v14, v3).
+e(v9, v10).
+e(v0, v7).
+e(v10, v10).
+e(v8, v10).
+e(v4, v7).
+e(v6, v10).
+e(v5, v4).
+e(v3, v5).
+e(v0, v14).
+e(v10, v7).
+w(v2, 6).
+w(v8, 1).
+w(v14, 2).
+w(v0, 4).
+w(v7, 0).
+w(v9, 1).
+w(v1, 5).
+w(v5, 2).
+w(v4, 0).
+w(v11, 6).
+w(v6, 1).
+w(v3, 5).
+w(v13, 3).
+w(v12, 6).
+sym(X, Y) :- e(X, Y).
+sym(X, Y) :- e(Y, X).
+lt(X, Y) :- w(X, A), w(Y, B), A < B.
+'''
+query = 'findall(sym(X, Y), sym(X, Y), _L), msort(_L, L)'
+options = { max_solutions = 10000 }
+order = "set"
+expect = { status = "ok", solutions = [ { L = "[sym(v0,v14),sym(v0,v2),sym(v0,v6),sym(v0,v7),sym(v0,v9),sym(v1,v5),sym(v10,v10),sym(v10,v12),sym(v10,v14),sym(v10,v5),sym(v10,v6),sym(v10,v7),sym(v10,v8),sym(v10,v9),sym(v11,v3),sym(v11,v5),sym(v11,v7),sym(v12,v10),sym(v12,v2),sym(v12,v4),sym(v13,v14),sym(v13,v8),sym(v14,v0),sym(v14,v10),sym(v14,v13),sym(v14,v3),sym(v14,v4),sym(v2,v0),sym(v2,v12),sym(v2,v5),sym(v2,v8),sym(v3,v11),sym(v3,v14),sym(v3,v5),sym(v4,v12),sym(v4,v14),sym(v4,v5),sym(v4,v7),sym(v5,v1),sym(v5,v10),sym(v5,v11),sym(v5,v2),sym(v5,v3),sym(v5,v4),sym(v5,v6),sym(v6,v0),sym(v6,v10),sym(v6,v5),sym(v6,v7),sym(v6,v9),sym(v7,v0),sym(v7,v10),sym(v7,v11),sym(v7,v4),sym(v7,v6),sym(v7,v7),sym(v7,v9),sym(v8,v10),sym(v8,v13),sym(v8,v2),sym(v9,v0),sym(v9,v10),sym(v9,v6),sym(v9,v7)]" } ] }
+
+[[case]]
+name = "gen_tabling_100_35"
+modes = ["prolog"]
+program = '''
+n(a).
+n(b).
+n(c).
+n(d).
+n(e).
+e(e, c).
+e(c, c).
+e(b, d).
+e(a, b).
+e(b, c).
+e(d, e).
+e(b, c).
+e(b, b).
+e(b, e).
+w(e, 2).
+w(b, 0).
+w(c, 3).
+w(d, 4).
+wlk(X, [X]).
+wlk(X, [X|P]) :- e(X, Y), wlk(Y, P), length(P, L), L < 4.
+:- table wlk/2.
+'''
+query = 'findall(wlk(X, c), wlk(X, c), _L), msort(_L, L)'
+options = { max_solutions = 10000 }
+order = "set"
+expect = { status = "ok", solutions = [ { L = "[]" } ] }
+
+[[case]]
+name = "gen_tabling_100_36"
+modes = ["prolog"]
+program = '''
+:- table heavy/1, lt/2, sg/2.
+n(a).
+n(b).
+n(c).
+n(d).
+e(c, d).
+e(b, d).
+e(a, a).
+e(d, c).
+e(c, a).
+e(c, b).
+e(d, c).
+e(a, b).
+e(c, d).
+w(d, 4).
+w(c, 6).
+w(a, 6).
+w(b, 5).
+heavy(X) :- w(X, W), W > 3.
+lt(X, Y) :- w(X, A), w(Y, B), A < B.
+sg(X, Y) :- e(P, X), e(P, Y), X \= Y.
+'''
+query = 'sg(X, Y)'
+options = { max_solutions = 10000 }
+order = "set"
+expect = { status = "ok", solutions = [ { X = "d", Y = "a" }, { X = "d", Y = "b" }, { X = "a", Y = "b" }, { X = "a", Y = "d" }, { X = "b", Y = "d" }, { X = "b", Y = "a" } ] }
+
+[[case]]
+name = "gen_tabling_100_37"
+modes = ["prolog"]
+program = '''
+:- table cyc/1, sym/2, r/2.
+n(v0).
+n(v1).
+n(v2).
+n(v3).
+n(v4).
+n(v5).
+n(v6).
+n(v7).
+n(v8).
+n(v9).
+n(v10).
+n(v11).
+n(v12).
+n(v13).
+e(v12, v12).
+e(v6, v10).
+e(v7, v5).
+e(v0, v6).
+e(v7, v5).
+e(v10, v0).
+e(v2, v1).
+e(v5, v13).
+e(v7, v4).
+e(v4, v7).
+e(v6, v6).
+e(v0, v3).
+e(v10, v3).
+e(v7, v10).
+e(v6, v11).
+e(v8, v5).
+e(v10, v12).
+e(v8, v10).
+e(v0, v12).
+e(v12, v4).
+e(v7, v0).
+e(v5, v13).
+e(v2, v13).
+w(v3, 3).
+w(v6, 3).
+w(v0, 3).
+w(v9, 1).
+w(v4, 5).
+w(v1, 5).
+w(v7, 0).
+w(v2, 0).
+w(v13, 5).
+w(v5, 2).
+w(v10, 4).
+cyc(X) :- r(X, X).
+sym(X, Y) :- e(X, Y).
+sym(X, Y) :- e(Y, X).
+r(X, Y) :- e(X, Y).
+r(X, Y) :- e(X, Z), r(Z, Y).
+'''
+query = 'sym(v10, Y)'
+options = { max_solutions = 10000 }
+order = "set"
+expect = { status = "ok", solutions = [ { Y = "v0" }, { Y = "v3" }, { Y = "v12" }, { Y = "v6" }, { Y = "v7" }, { Y = "v8" } ] }
+
+[[case]]
+name = "gen_tabling_100_38"
+modes = ["prolog"]
+program = '''
+:- table r/2.
+n(a).
+n(b).
+n(c).
+n(d).
+n(e).
+e(e, a).
+e(c, d).
+e(a, e).
+e(d, b).
+e(a, c).
+e(a, a).
+e(e, d).
+w(b, 3).
+w(d, 1).
+w(a, 5).
+r(X, Y) :- e(X, Y).
+r(X, Y) :- e(X, Z), r(Z, Y).
+'''
+query = 'r(X, b)'
+options = { max_solutions = 10000 }
+order = "set"
+expect = { status = "ok", solutions = [ { X = "d" }, { X = "e" }, { X = "c" }, { X = "a" } ] }
+
+[[case]]
+name = "gen_tabling_100_39"
+modes = ["prolog"]
+program = '''
+:- table sym/2, r/2.
+n(a).
+n(b).
+n(c).
+n(d).
+n(e).
+n(f).
+e(d, d).
+e(e, c).
+e(b, c).
+w(a, 2).
+sym(X, Y) :- e(X, Y).
+sym(X, Y) :- e(Y, X).
+r(X, Y) :- e(X, Y).
+r(X, Y) :- r(X, Z), e(Z, Y).
+'''
+query = 'r(X, f)'
+options = { max_solutions = 10000 }
+order = "set"
+expect = { status = "ok", solutions = [  ] }

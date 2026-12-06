@@ -18,6 +18,7 @@ from .solver import compile_clause, Machine, CONTROL, Pred
 from .builtins import DET, NONDET
 from . import database
 from .database import declare_dynamic
+from .tabling import table_keys, tabled_name, wrapper_clause
 
 __all__ = ['Engine', 'Result', 'check', 'QueryError', 'to_python', 'from_python']
 
@@ -124,7 +125,7 @@ class Engine:
         if mode not in ('prolog', 'datalog'): raise ValueError(f'mode must be "prolog" or "datalog", not {mode!r}')
         self.mode = mode
         self.limits = {**DEFAULTS, **limits}
-        self.db, self.pyfns = {}, {}
+        self.db, self.pyfns, self.tabled = {}, {}, set()
         self.library = _library() if mode == 'prolog' else {}
         self.datalog = None
         if mode == 'datalog':
@@ -148,23 +149,48 @@ class Engine:
         return Result('ok')
 
     def _directive(self, d, c):
-        "Run a supported directive: `dynamic`, `discontiguous`, or `set_prolog_flag(double_quotes, codes)`."
+        "Run a supported directive: `dynamic`, `discontiguous`, or `set_prolog_flag(double_quotes, codes)` (`table`: see `_add_prolog`)."
         d = deref(d)
         name, n = (d.name, len(d.args)) if type(d) is Struct else (getattr(d, 'name', None), 0)
         if name == 'dynamic' and n == 1: return declare_dynamic(self, d.args[0], c.line)
         if name == 'discontiguous' and n == 1: return
         if name == 'set_prolog_flag' and n == 2 and fmt(d.args[0]) == 'double_quotes' and fmt(d.args[1]) == 'codes': return
         raise PlogicError('unsupported_construct', f'line {c.line}: `{c.text}` is a directive plogic does not run; supported '
-                          'directives are `dynamic`, `discontiguous` and `set_prolog_flag(double_quotes, codes)`', line=c.line)
+                          'directives are `table`, `dynamic`, `discontiguous` and `set_prolog_flag(double_quotes, codes)`', line=c.line)
+
+    def _declare_table(self, key, line, new):
+        "Make `key` tabled: its clauses go to `'$tbl name'/N` and `key` gets the wrapper clause."
+        k = f'{key[0]}/{key[1]}'
+        if key in CONTROL or key in DET or key in NONDET or key in self.pyfns or key in self.library:
+            raise PlogicError('permission_error', f'line {line}: cannot table the built-in or library predicate {k}', line=line, predicate=k)
+        if key in self.tabled: return
+        p = self.db.get(key)
+        if p is not None and p.clauses:
+            raise PlogicError('permission_error', f'line {line}: cannot table {k}: an earlier consult defined it; declare it '
+                              'tabled in the same program text as its clauses', line=line, predicate=k)
+        self.tabled.add(key)
+        new.setdefault(key, []).append(compile_clause(wrapper_clause(key), line, f':- table {k}.'))
+        new.setdefault((tabled_name(key[0]), key[1]), [])
+
+    @staticmethod
+    def _is_table_directive(t):
+        return type(t) is Struct and t.name in (':-', '?-') and len(t.args) == 1 and \
+            type(deref(t.args[0])) is Struct and deref(t.args[0]).name == 'table' and len(deref(t.args[0]).args) == 1
 
     def _add_prolog(self, clauses):
         new, dyn = {}, []
-        saved = dict(self.db)
+        saved, saved_tabled = dict(self.db), set(self.tabled)
         try:
+            for c in clauses:  # a `table` directive applies to the whole text, as in SWI-Prolog
+                t = deref(c.term)
+                if self._is_table_directive(t):
+                    for key in table_keys(deref(t.args[0]).args[0], c.line): self._declare_table(key, c.line, new)
             for c in clauses:
                 t = deref(c.term)
                 if type(t) is Struct and t.name in (':-', '?-') and len(t.args) == 1:
-                    self._directive(t.args[0], c); continue
+                    if not self._is_table_directive(t): self._directive(t.args[0], c)
+                    continue
+                if self.tabled: t = self._rename_tabled(t)
                 try: sc = compile_clause(t, c.line, c.text)
                 except PlogicError as e:
                     e.info.setdefault('line', c.line); raise
@@ -173,12 +199,27 @@ class Engine:
                     raise PlogicError('permission_error', f'line {c.line}: cannot redefine built-in predicate {key[0]}/{key[1]}',
                                       line=c.line, predicate=f'{key[0]}/{key[1]}')
                 new.setdefault(key, []).append(sc)
+            for key in self.tabled:
+                p = self.db.get(key)
+                if p is not None and p.dynamic:
+                    raise PlogicError('unsupported_construct', f'{key[0]}/{key[1]} is declared both `table` and `dynamic`; plogic '
+                                      'does not support incremental tabling', predicate=f'{key[0]}/{key[1]}')
         except PlogicError:
-            self.db.clear(); self.db.update(saved)  # consult is atomic: drop `dynamic` declarations too
+            self.db.clear(); self.db.update(saved)  # consult is atomic: drop `dynamic` and `table` declarations too
+            self.tabled.clear(); self.tabled.update(saved_tabled)
             raise
         for k, cs in new.items():
             old = self.db.get(k)
             self.db[k] = Pred((old.clauses if old else []) + cs, old.dynamic if old else False)
+
+    def _rename_tabled(self, t):
+        "Clause `t` with its head renamed to `'$tbl name'` if its predicate is tabled."
+        rule = type(t) is Struct and t.name == ':-' and len(t.args) == 2
+        head = deref(t.args[0]) if rule else t
+        if type(head) is Atom and (head.name, 0) in self.tabled: head = Atom(tabled_name(head.name))
+        elif type(head) is Struct and (head.name, len(head.args)) in self.tabled: head = Struct(tabled_name(head.name), head.args)
+        else: return t
+        return Struct(':-', (head, t.args[1])) if rule else head
 
     def register(self, name, arity, fn):
         """Register Python function `fn` as predicate `name/arity` (Prolog mode).

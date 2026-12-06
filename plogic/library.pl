@@ -59,3 +59,12 @@ foldl(G, Xs, Ys, V0, V) :- '$foldl'(Xs, Ys, G, V0, V).
 foldl(G, Xs, Ys, Zs, V0, V) :- '$foldl'(Xs, Ys, Zs, G, V0, V).
 '$foldl'([], [], [], _, V, V).
 '$foldl'([X|Xs], [Y|Ys], [Z|Zs], G, V0, V) :- call(G, X, Y, Z, V0, V1), '$foldl'(Xs, Ys, Zs, G, V1, V).
+
+% Tabling (see tabling.py): `:- table p/N` makes p/N call '$tbl_call'(p(...), '$tbl p'(...)).
+'$tbl_call'(G, Orig) :- '$tbl_variant'(G, Id, S), '$tbl_go'(S, Id, G, Orig).
+'$tbl_go'(complete, Id, G, _) :- '$tbl_answer'(Id, G).
+'$tbl_go'(active, Id, G, _) :- '$tbl_answer'(Id, G).
+'$tbl_go'(eval, Id, G, Orig) :- '$tbl_push'(Id), '$tbl_fix'(Id, G, Orig), '$tbl_answer'(Id, G).
+'$tbl_fix'(Id, G, Orig) :-
+    '$tbl_round'(Id, N0), ( call(Orig), '$tbl_add'(Id, G), fail ; true ), '$tbl_pop'(Id, N0, Again),
+    ( Again == true -> '$tbl_fix'(Id, G, Orig) ; true ).

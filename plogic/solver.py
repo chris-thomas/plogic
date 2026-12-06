@@ -20,6 +20,7 @@ from .store import Trail, unify
 from .errors import PlogicError, LimitExceeded, Thrown, error_term
 from .builtins import DET, NONDET
 from .writer import fmt
+from .tabling import abandon
 
 __all__ = ['PStruct', 'StoredClause', 'Pred', 'compile_clause', 'instantiate', 'unify_head', 'clause_body', 'Machine', 'CONTROL']
 
@@ -328,6 +329,7 @@ class Machine:
             if ball is None: ball = copy_term(error_term(e))  # copy before undoing bindings
             del cps[i:]
             trail.undo(cp[1])
+            if getattr(self, 'tables', None) is not None: abandon(self, i)
             mark = len(trail)
             if self.unify(cp[2], ball):
                 if self.trace is not None: self.event('exception', ball, cp[6])

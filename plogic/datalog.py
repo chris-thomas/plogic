@@ -11,6 +11,7 @@ import re
 from .terms import Atom, Var, Struct, deref
 from .reader import read_term
 from .writer import fmt
+from .tabling import table_keys
 from .errors import PlogicError, LimitExceeded
 
 __all__ = ['Datalog', 'fmt_fact']
@@ -275,6 +276,11 @@ class Datalog:
         edb = {k: dict(v) for k, v in self.edb.items()}
         rules = list(self.rules)
         for c in clauses:
+            t = deref(c.term)
+            if type(t) is Struct and t.name == ':-' and len(t.args) == 1 and type(deref(t.args[0])) is Struct \
+               and deref(t.args[0]).name == 'table':
+                table_keys(deref(t.args[0]).args[0], c.line)  # every Datalog predicate is evaluated to completion already
+                continue
             r = compile_rule(c.term, c.line, c.text, len(rules))
             if isinstance(r, Rule): rules.append(r)
             else: edb.setdefault(r[0], {}).setdefault(r[1], (c.line, _short(c.text)))
