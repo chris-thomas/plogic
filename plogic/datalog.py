@@ -20,12 +20,46 @@ CONTROL_NAMES = {',': 'conjunction', ';': 'disjunction (`;`)', '->': 'if-then-el
                  '!': 'cut (`!`)', 'is': 'arithmetic (`is/2`)', 'findall': '`findall/3`', 'call': '`call/N`',
                  '=:=': 'arithmetic comparison (`=:=`)', '=\\=': 'arithmetic comparison (`=\\=`)'}
 
+_NOLISTS = 'there are no lists'
+_NOAGG = 'there are no lists or aggregates; derive the facts you need with rules'
+_NOCTL = 'write the inner goal as an ordinary body literal'
+_NOARITH = 'there is no arithmetic, only comparisons (`<`, `=<`, `>`, `>=`) of bound integers'
+_NOSIDE = 'rules cannot have side effects'
+_TYPETEST = 'there are no type tests; every argument is an atom or an integer'
+_STDORDER = 'to keep each pair only once, use `\\=`, or `<` when the values are integers'
+# Prolog predicates models reach for in Datalog: name -> (arities, hint). Reported when the call
+# would be rejected anyway (a compound argument, or no facts or rules for it).
+PROLOG_HABITS = {
+    **{k: ((2,), _STDORDER) for k in ('@<', '@>', '@=<', '@>=')}, 'compare': ((3,), _STDORDER),
+    **{k: ((3, 4), _NOAGG) for k in ('setof', 'bagof', 'aggregate_all', 'aggregate')},
+    'forall': ((2,), 'for "every X has Y", define a helper for a counterexample and negate it: '
+                     '`missing(X) :- x(X), \\+ y(X).`'),
+    **{k: ((1, 2, 3), _NOLISTS) for k in ('length', 'member', 'memberchk', 'append', 'nth0', 'nth1', 'last',
+                                          'msort', 'sort', 'predsort', 'reverse', 'sum_list', 'sumlist',
+                                          'max_list', 'min_list', 'list_to_set', 'exclude', 'include', 'maplist')},
+    **{k: ((1,), _NOCTL) for k in ('once', 'ignore')},
+    **{k: ((2, 3), _NOARITH) for k in ('between', 'succ', 'plus')},
+    **{k: ((0, 1, 2), _NOSIDE) for k in ('write', 'writeln', 'print', 'format', 'nl', 'assert', 'asserta',
+                                         'assertz', 'retract')},
+    **{k: ((1,), _TYPETEST) for k in ('var', 'nonvar', 'atom', 'number', 'integer', 'atomic', 'compound',
+                                      'ground', 'is_list')},
+}
+
+
+def habit_hint(name, n):
+    "The hint for a Prolog predicate that Datalog mode lacks, or None."
+    h = PROLOG_HABITS.get(name)
+    return h[1] if h and n in h[0] else None
+
 
 def fmt_fact(key, row):
     return fmt(Struct(key[0], row)) if row else fmt(Atom(key[0]))
 
 
 def _short(text): return re.sub(r'\s+', ' ', text).strip()
+
+
+def _fmt(t): return fmt(t, varnames=True)
 
 
 class Relation:
@@ -62,7 +96,8 @@ class _Compiler:
 
     def fail(self, cat, msg): raise PlogicError(cat, f'line {self.line}: `{self.text}` {msg}', line=self.line)
 
-    def unsupported(self, what): self.fail('unsupported_construct', f'uses {what}, which Datalog mode does not support')
+    def unsupported(self, what, hint=None):
+        self.fail('unsupported_construct', f'uses {what}, which Datalog mode does not support' + (f'; {hint}' if hint else ''))
 
     def arg(self, t, anon_ok=False):
         t = deref(t)
@@ -71,11 +106,11 @@ class _Compiler:
             if t not in self.slots: self.slots[t] = len(self.slots)
             return ('v', self.slots[t])
         if _const_ok(t): return ('c', t)
-        if type(t) is float: self.unsupported(f'the float `{fmt(t)}` (only atoms and integers are allowed)')
-        if type(t) is Atom or type(t) is Struct and t.name == '.' and len(t.args) == 2: self.unsupported(f'the list `{fmt(t)}`')
+        if type(t) is float: self.unsupported(f'the float `{_fmt(t)}` (only atoms and integers are allowed)')
+        if type(t) is Atom or type(t) is Struct and t.name == '.' and len(t.args) == 2: self.unsupported(f'the list `{_fmt(t)}`')
         if type(t) is Struct and t.name in ('+', '-', '*', '/', '//', 'mod', '^', '**') and len(t.args) in (1, 2):
-            self.unsupported(f'the arithmetic expression `{fmt(t)}`')
-        self.unsupported(f'the compound term `{fmt(t)}` (only atoms, integers and variables are allowed as arguments)')
+            self.unsupported(f'the arithmetic expression `{_fmt(t)}`')
+        self.unsupported(f'the compound term `{_fmt(t)}` (only atoms, integers and variables are allowed as arguments)')
 
     def atom(self, t, anon_ok=False):
         t = deref(t)
@@ -85,13 +120,29 @@ class _Compiler:
     def literal(self, g):
         g = deref(g)
         if type(g) is Var: self.unsupported('a variable as a goal')
-        if type(g) not in (Atom, Struct): self.unsupported(f'`{fmt(g)}` as a goal')
+        if type(g) not in (Atom, Struct): self.unsupported(f'`{_fmt(g)}` as a goal')
         name, n = g.name, (len(g.args) if type(g) is Struct else 0)
+        if name in (';', '*->') and n == 2 and type(deref(g.args[0])) is Struct and deref(g.args[0]).name in ('->', '*->') \
+                and len(deref(g.args[0]).args) == 2:
+            self.unsupported(f'{CONTROL_NAMES[deref(g.args[0]).name]} with an else branch',
+                             'write one rule per case, with the condition (or its negation with `\\+`) in each body')
+        if name == '->' and n == 2:
+            self.unsupported(CONTROL_NAMES[name], 'put the condition in the rule body as an ordinary literal')
+        if name == ';' and n == 2: self.unsupported(CONTROL_NAMES[name], 'write one rule per alternative')
         if name in CONTROL_NAMES and not (name == ',' and n != 2): self.unsupported(CONTROL_NAMES[name])
+        if name in ('not', '\\+') and n == 1 and type(deref(g.args[0])) is Struct and deref(g.args[0]).name == ',':
+            self.unsupported(f'`{name}` applied to the conjunction `{_fmt(g.args[0])}`',
+                             'define a helper predicate for the conjunction and negate that: '
+                             '`both(X) :- a(X), b(X).` then `\\+ both(X)`')
+        if name == 'not' and n == 1 and type(deref(g.args[0])) in (Atom, Struct):
+            self.unsupported(f'`not/1` in `{_fmt(g)}`', f'write negation as `\\+ {_fmt(g.args[0])}`')
+        hint = habit_hint(name, n)
+        if hint and any(type(deref(a)) not in (Var, Atom, int) for a in g.args):
+            self.unsupported(f'the Prolog predicate `{name}/{n}`', hint)
         if name == '\\+' and n == 1:
             inner = deref(g.args[0])
             if type(inner) not in (Atom, Struct) or inner.name in COMPARISONS or inner.name in CONTROL_NAMES or inner.name == '\\+':
-                self.unsupported(f'`\\+` applied to `{fmt(inner)}` (negate a single predicate call)')
+                self.unsupported(f'`\\+` applied to `{_fmt(inner)}` (negate a single predicate call)')
             key, args = self.atom(inner, anon_ok=True)
             return ('neg', key, args)
         if name in COMPARISONS and n == 2: return ('cmp', name, self.arg(g.args[0]), self.arg(g.args[1]))
@@ -254,6 +305,10 @@ class Datalog:
         defined = set(self.edb) | {r.key for r in self.rules}
         for r in self.rules:
             for k, _ in r.deps:
+                if k not in defined and habit_hint(*k):
+                    raise PlogicError('unsupported_construct', f'line {r.line}: `{r.text}` uses the Prolog predicate '
+                                      f'`{k[0]}/{k[1]}`, which Datalog mode does not support; {habit_hint(*k)}',
+                                      line=r.line, predicate=f'{k[0]}/{k[1]}')
                 if k not in defined:
                     raise PlogicError('existence_error', f'line {r.line}: `{r.text}` uses {k[0]}/{k[1]}, which has no facts or rules',
                                       line=r.line, predicate=f'{k[0]}/{k[1]}')
@@ -379,7 +434,7 @@ class Datalog:
         budget = [max_steps]
         try:
             if self.dirty: self.compute(budget)
-            c = _Compiler(0, fmt(goal))
+            c = _Compiler(0, _fmt(goal))
             c.fail = lambda cat, msg: (_ for _ in ()).throw(PlogicError(cat, f'query `{c.text}` {msg}'))
             goals, stack = [], [goal]
             while stack:
@@ -387,6 +442,9 @@ class Datalog:
                 if type(g) is Struct and g.name == ',' and len(g.args) == 2: stack.extend((g.args[1], g.args[0]))
                 else: goals.append(c.literal(g))
             for l in goals:
+                if l[0] in ('pos', 'neg') and l[1] not in self.model and l[1] not in self.edb and habit_hint(*l[1]):
+                    raise PlogicError('unsupported_construct', f'query `{c.text}` uses the Prolog predicate `{l[1][0]}/{l[1][1]}`, '
+                                      f'which Datalog mode does not support; {habit_hint(*l[1])}', predicate=f'{l[1][0]}/{l[1][1]}')
                 if l[0] in ('pos', 'neg') and l[1] not in self.model and l[1] not in self.edb:
                     raise PlogicError('existence_error', f'unknown predicate {l[1][0]}/{l[1][1]}', predicate=f'{l[1][0]}/{l[1][1]}')
             body = _schedule(goals)

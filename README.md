@@ -54,7 +54,7 @@ Error messages name the clause, so a model can learn from them:
 | `syntax_error` | parse failure, quoting the clause (with `line`, `col` and `clause`) |
 | `existence_error` | unknown predicate (with `predicate`, e.g. `foo/1`) |
 | `instantiation_error`, `type_error`, `evaluation_error` | ISO runtime errors, e.g. `X is Y + 1`, `X is foo + 1`, `X is 1 // 0` |
-| `unsupported_construct` | Datalog mode: compound terms, lists, cut, `is`, `;`, `->`, `findall`, ... |
+| `unsupported_construct` | Datalog mode: compound terms, lists, cut, `is`, `;`, `->`, `findall`, ... Common Prolog habits (`not/1`, `@<`, `setof`, `length`, `once`, `forall`, negated conjunctions, ...) also get a hint saying what to write instead |
 | `unsafe_rule` | Datalog mode: a head, negated or compared variable not bound by a positive literal |
 | `unstratified_negation` | Datalog mode: negation through recursion |
 | `python_error` | a registered Python predicate raised |

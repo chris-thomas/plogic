@@ -58,7 +58,7 @@ def _is_op_atom(t): return type(t) is Atom and (t.name in OPS_INFIX or t.name in
 
 
 class _W:
-    def __init__(self, quoted): self.quoted, self.out = quoted, []
+    def __init__(self, quoted, varnames=False): self.quoted, self.varnames, self.out = quoted, varnames, []
 
     def emit(self, s):
         out = self.out
@@ -77,7 +77,7 @@ class _W:
     def write(self, t, maxp=1200, oparg=False):
         t = deref(t)
         tt = type(t)
-        if tt is Var: return self.emit('_')
+        if tt is Var: return self.emit(t.name if self.varnames and t.name else '_')
         if tt is int: return self.emit(str(t))
         if tt is float: return self.emit(fmt_float(t))
         if tt is Atom:
@@ -151,8 +151,8 @@ class _W:
         self.out.append(']')
 
 
-def fmt(t, quoted=True):
-    "Canonical text of `t` (`writeq` style; plain `write` when `quoted=False`)."
-    w = _W(quoted)
+def fmt(t, quoted=True, varnames=False):
+    "Canonical text of `t` (`writeq` style; plain `write` when `quoted=False`). `varnames` prints source variable names instead of `_`."
+    w = _W(quoted, varnames)
     w.write(t)
     return ''.join(w.out)
