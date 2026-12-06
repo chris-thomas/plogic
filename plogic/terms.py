@@ -68,6 +68,27 @@ NIL = Atom('[]')
 TRUE = Atom('true')
 
 
+def int_str(x):
+    "Decimal text of an int of any size (Python refuses over 4300 digits by default)."
+    try: return str(x)
+    except ValueError:
+        import sys
+        old = sys.get_int_max_str_digits(); sys.set_int_max_str_digits(0)
+        try: return str(x)
+        finally: sys.set_int_max_str_digits(old)
+
+
+def str_int(s, base=10):
+    "Parse an int of any size from text (see `int_str`)."
+    try: return int(s, base)
+    except ValueError:
+        if base != 10 or not s.lstrip('+-').isdigit(): raise
+        import sys
+        old = sys.get_int_max_str_digits(); sys.set_int_max_str_digits(0)
+        try: return int(s, base)
+        finally: sys.set_int_max_str_digits(old)
+
+
 def deref(t):
     while type(t) is Var and t.ref is not None: t = t.ref
     return t

@@ -1,0 +1,612 @@
+"""Differential testing against SWI-Prolog: random programs and queries through both engines.
+
+    python tools/difftest.py --n 2000 --seed 1                 # all kinds; report mismatches
+    python tools/difftest.py --n 500 --kinds arith lists       # some kinds
+    python tools/difftest.py --replay runs/diff.jsonl          # re-run saved mismatches after a fix
+    python tools/difftest.py --n 3000 --emit tests/conformance/generated.toml --per-kind 40
+
+Each case is generated from its own seed, so `--seed S --only I` reproduces case I exactly.
+Both engines stop after 20 solutions (Prolog mode; Datalog cases compare every answer). A case where either engine hits its budget is not
+compared (`limit` outcomes are counted, not reported). Everything else must agree exactly:
+status, error category and the solutions (in order for Prolog, as a set for Datalog).
+
+SWI-Prolog runs `tools/difftest_driver.pl` with `double_quotes=codes`; Datalog cases run
+there with `:- table` on every rule head, which gives the same least model.
+"""
+import argparse, json, random, re, subprocess, sys, time
+from collections import Counter, defaultdict
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(ROOT))
+from plogic import check  # noqa: E402
+from plogic.terms import Atom, Var, Struct, mklist  # noqa: E402
+from plogic.writer import fmt  # noqa: E402
+
+DRIVER = Path(__file__).with_name('difftest_driver.pl')
+MAX_SOLUTIONS, MAX_DATALOG, PLOGIC_STEPS = 20, 10_000, 500_000  # Datalog answers are unordered: compare all
+
+
+# ---------- term helpers ----------
+
+def S(name, *args): return Struct(name, tuple(args))
+def A(name): return Atom(name)
+def conj(goals):
+    t = goals[-1]
+    for g in reversed(goals[:-1]): t = S(',', g, t)
+    return t
+def text(t): return fmt(t, varnames=True)
+def clause(head, body=None): return text(head if not body else S(':-', head, conj(body))) + '.'
+
+
+class Gen:
+    "Random terms over a small vocabulary, with named variables."
+    # No atoms that sort before `[`: SWI 7 orders `[]` before every atom, plogic (ISO) as the atom '[]' (see NOTES.md).
+    ATOMS = ['a', 'b', 'c', 'foo', 'q x', 'é']
+    INTS = [0, 1, 2, 3, -1, -7, 12, 2**64 + 3, -(2**70)]
+    FLOATS = [0.5, -2.5, 3.0, 1.0e20, 1.5e-7, 0.1, -0.0]
+
+    def __init__(self, r): self.r, self.vars = r, {}
+
+    def var(self, name):
+        v = self.vars.get(name)
+        if v is None: v = self.vars[name] = Var(name)
+        return v
+
+    def atom(self): return A(self.r.choice(self.ATOMS))
+    def num(self): return self.r.choice(self.INTS) if self.r.random() < 0.7 else self.r.choice(self.FLOATS)
+    def small_int(self, lo=-3, hi=6): return self.r.randint(lo, hi)
+
+    def term(self, depth, varnames=(), ground=False):
+        r = self.r
+        if depth <= 0 or r.random() < 0.35:
+            k = r.random()
+            if not ground and varnames and k < 0.35: return self.var(r.choice(varnames))
+            return self.atom() if k < 0.7 else self.num()
+        k = r.random()
+        if k < 0.25: return mklist([self.term(depth - 1, varnames, ground) for _ in range(r.randint(0, 3))],
+                                   self.var(r.choice(varnames)) if varnames and not ground and r.random() < 0.2 else A('[]'))
+        if k < 0.4: return S('-', self.term(depth - 1, varnames, ground), self.term(depth - 1, varnames, ground))
+        name, n = r.choice([('f', 1), ('g', 2), ('h', 3), ('f', 2)])
+        return S(name, *[self.term(depth - 1, varnames, ground) for _ in range(n)])
+
+    def linear(self, depth, pool):
+        "A term in which each variable of `pool` occurs at most once (so unifying two such terms is acyclic)."
+        pool = list(pool)
+        def walk(d):
+            r = self.r
+            if d <= 0 or r.random() < 0.35:
+                if pool and r.random() < 0.4: return self.var(pool.pop(r.randrange(len(pool))))
+                return self.atom() if r.random() < 0.7 else self.num()
+            if r.random() < 0.3: return mklist([walk(d - 1) for _ in range(r.randint(0, 3))])
+            name, n = r.choice([('f', 1), ('g', 2), ('h', 3)])
+            return S(name, *[walk(d - 1) for _ in range(n)])
+        return walk(depth)
+
+
+# ---------- generators: each returns (mode, program, query, tabled) ----------
+
+def gen_unify(r):
+    g, goals = Gen(r), []
+    for i in range(r.randint(1, 3)):
+        k = r.random()
+        if k < 0.55:
+            if r.random() < 0.5:
+                left, right = g.term(3, [f'X{i}', f'Y{i}']), g.term(3, ground=True)
+            else:
+                left, right = g.linear(3, [f'X{i}', f'Y{i}']), g.linear(3, [f'Z{i}', f'W{i}'])
+            if r.random() < 0.5: left, right = right, left
+            goals.append(S(r.choice(['=', '=', '\\=', '==', '\\==']), left, right))
+        elif k < 0.75:
+            goals.append(S(r.choice(['@<', '@>', '@=<', '@>=', '==']), g.term(2, ground=True), g.term(2, ground=True)))
+        elif k < 0.85:
+            goals.append(S('compare', g.var(f'O{i}'), g.term(2, ground=True), g.term(2, ground=True)))
+        else:
+            items = mklist([g.term(2, ground=True) for _ in range(r.randint(0, 5))])
+            goals.append(S(r.choice(['msort', 'sort']), items, g.var(f'L{i}')))
+    return 'prolog', '', text(conj(goals)), []
+
+
+ARITH_BIN = ['+', '-', '*', '/', '//', 'mod', 'rem', 'min', 'max', '**', '^', 'gcd']
+ARITH_UN = ['-', 'abs', 'sign', 'truncate', 'float', 'integer', 'msb']
+
+
+def gen_arith(r):
+    g = Gen(r)
+    def expr(d, bound):
+        if d <= 0 or r.random() < 0.3:
+            k = r.random()
+            if bound and k < 0.2: return g.var(r.choice(bound))
+            if k < 0.75: return g.small_int(-6, 9)
+            return g.num()
+        if r.random() < 0.25: return S(r.choice(ARITH_UN), expr(d - 1, bound))
+        op = r.choice(ARITH_BIN)
+        if op in ('**', '^'): return S(op, expr(d - 1, bound), r.choice([0, 1, 2, 3, 5, -1, -2, 0.5, 2.0]))
+        return S(op, expr(d - 1, bound), expr(d - 1, bound))
+    goals, bound = [], []
+    for i in range(r.randint(1, 3)):
+        k = r.random()
+        if k < 0.55:
+            v = f'X{i}'
+            goals.append(S('is', g.var(v), expr(3, bound))); bound.append(v)
+        elif k < 0.85:
+            goals.append(S(r.choice(['<', '>', '=<', '>=', '=:=', '=\\=']), expr(2, bound), expr(2, bound)))
+        elif k < 0.95:
+            goals.append(S('succ', g.var(f'S{i}'), g.small_int(-1, 5)) if r.random() < 0.5 else S('succ', g.small_int(-1, 5), g.var(f'S{i}')))
+        else:
+            goals.append(S('is', g.var(f'U{i}'), S('+', g.var('Unbound'), 1)))
+    return 'prolog', '', text(conj(goals)), []
+
+
+def gen_control(r):
+    g = Gen(r)
+    consts = [A('a'), A('b'), A('c'), 1, 2]
+    prog = []
+    for c in r.sample(consts, r.randint(2, 4)): prog.append(clause(S('p', c)))
+    for _ in range(r.randint(2, 4)): prog.append(clause(S('q', r.choice(consts), r.choice(consts))))
+    V = lambda: g.var(r.choice(['X', 'Y', 'Z'])) if r.random() < 0.75 else r.choice(consts)
+    def goal(d):
+        k = r.random()
+        if d > 0 and k < 0.12: return S(';', S('->', goal(d - 1), goal(d - 1)), goal(d - 1))
+        if d > 0 and k < 0.18: return S('->', goal(d - 1), goal(d - 1))
+        if d > 0 and k < 0.25: return S(';', goal(d - 1), goal(d - 1))
+        if d > 0 and k < 0.32: return S('\\+', goal(d - 1))
+        if d > 0 and k < 0.36: return S('call', goal(d - 1))
+        if d > 0 and k < 0.41: return S('findall', g.var('X'), goal(d - 1), g.var('L'))
+        return r.choice([
+            lambda: S('p', V()), lambda: S('p', V()), lambda: S('q', V(), V()), lambda: A('!'), lambda: A('!'),
+            lambda: S('=', V(), r.choice(consts)), lambda: S('\\=', V(), r.choice(consts)), lambda: S('==', V(), V()),
+            lambda: A('true'), lambda: A('fail'), lambda: S('between', 1, 3, V()), lambda: S('atom', V()),
+            lambda: S('integer', V()), lambda: S('var', V()), lambda: S('atom_length', V(), g.var('N')),
+        ])()
+    for _ in range(r.randint(1, 3)):
+        head = S('r', g.var('X') if r.random() < 0.8 else r.choice(consts))
+        prog.append(clause(head, [goal(2) for _ in range(r.randint(1, 3))]))
+    has_s = r.random() < 0.4
+    if has_s: prog.append(clause(S('s', g.var('X')), [S('r', g.var('X')), A('!')]))
+    q = r.choice([
+        lambda: S('r', g.var('A')), lambda: conj([S('r', g.var('A')), S('p', g.var('A'))]),
+        lambda: S('\\+', S('r', A('a'))), lambda: S('findall', g.var('A'), S('r', g.var('A')), g.var('L')),
+        lambda: S(';', S('->', S('r', g.var('A')), A('true')), S('=', g.var('A'), A('none'))),
+        lambda: S('s' if has_s else 'r', g.var('A')),
+        lambda: conj([S('r', g.var('A')), A('!')]),
+    ])()
+    return 'prolog', '\n'.join(prog), text(q), []
+
+
+def _items(t):
+    out = []
+    while type(t) is Struct and t.name == '.': out.append(t.args[0]); t = t.args[1]
+    return out
+
+
+def gen_lists(r):
+    g = Gen(r)
+    elems = [1, 2, 3, A('a'), A('b'), 0, -4]
+    lst = lambda n=None: mklist([r.choice(elems) for _ in range(r.randint(0, 4) if n is None else n)])
+    def partial():
+        items = [g.var(f'E{i}') if r.random() < 0.3 else r.choice(elems) for i in range(r.randint(0, 3))]
+        return mklist(items, g.var('T') if r.random() < 0.4 else A('[]'))
+    ints = lambda: mklist([r.choice([1, 2, 3, 0, -4, 7, 2.5]) for _ in range(r.randint(0, 4))])
+    L, X, Y, N = (g.var(n) for n in 'LXYN')
+    k = r.randrange(16)
+    if k == 0:
+        a, b = lst(), lst(); c = mklist([*_items(a), *_items(b)])
+        args = [a, b, c]
+        for i in r.sample(range(3), r.randint(1, 2)): args[i] = g.var('ABC'[i])
+        q = S('append', *args)
+    elif k == 1: q = S('member', X, lst()) if r.random() < 0.6 else S('member', r.choice(elems), partial())
+    elif k == 2: q = S('memberchk', r.choice([X, r.choice(elems)]), partial())
+    elif k == 3: q = S('reverse', lst(), L) if r.random() < 0.7 else S('reverse', partial(), lst())
+    elif k == 4: q = S(r.choice(['nth0', 'nth1']), r.choice([X, r.randint(-1, 4)]), lst(), r.choice([Y, r.choice(elems)]))
+    elif k == 5: q = S('last', partial(), X)
+    elif k == 6:
+        q = r.choice([S('length', partial(), N), S('length', L, r.randint(0, 3)), S('length', L, N), S('length', lst(), N)])
+    elif k == 7: q = S(r.choice(['msort', 'sort']), partial() if r.random() < 0.2 else lst(), L)
+    elif k == 8: q = S(r.choice(['sum_list', 'max_list', 'min_list']), ints(), X)
+    elif k == 9: q = S(r.choice(['include', 'exclude']), A('even'), ints(), L)
+    elif k == 10: q = S('maplist', A('succ'), r.choice([lst(), mklist([g.var('P'), 2])]), L)
+    elif k == 11: q = S('foldl', A('add'), ints(), 0, X)
+    elif k == 12: q = conj([S('append', X, Y, lst()), S('length', X, N)])
+    elif k == 13: q = S('findall', X, S('member', X, lst()), L)
+    elif k == 14: q = conj([S('msort', lst(), L), S('last', L, X)])
+    else: q = S('maplist', A('pair'), lst(3), lst(3), L)
+    prog = '\n'.join([clause(S('even', X), [S('=:=', S('mod', X, 2), 0)]),
+                      clause(S('add', X, Y, N), [S('is', N, S('+', Y, X))]),
+                      clause(S('pair', X, Y, S('-', X, Y)))])
+    return 'prolog', prog, text(q), []
+
+
+DL_RULES = {
+    'r_left': ['r(X, Y) :- e(X, Y).', 'r(X, Y) :- r(X, Z), e(Z, Y).'],
+    'r_right': ['r(X, Y) :- e(X, Y).', 'r(X, Y) :- e(X, Z), r(Z, Y).'],
+    'r_double': ['r(X, Y) :- e(X, Y).', 'r(X, Y) :- r(X, Z), r(Z, Y).'],
+    'sym': ['sym(X, Y) :- e(X, Y).', 'sym(X, Y) :- e(Y, X).'],
+    'nr': ['nr(X, Y) :- n(X), n(Y), \\+ r(X, Y).'],
+    'cyc': ['cyc(X) :- r(X, X).'],
+    'heavy': ['heavy(X) :- w(X, W), W > 3.'],
+    'sg': ['sg(X, Y) :- e(P, X), e(P, Y), X \\= Y.'],
+    'src': ['hasin(X) :- e(_, X).', 'src(X) :- n(X), \\+ hasin(X).'],
+    'lt': ['lt(X, Y) :- w(X, A), w(Y, B), A < B.'],
+    'reach_w': ['rw(X, W) :- r(X, Y), w(Y, W), W >= 2.'],
+    'same': ['same(X) :- e(X, Y), X = Y.'],
+}
+DL_NEEDS_R = {'nr', 'cyc', 'reach_w'}
+DL_HEADS = {'r': 2, 'sym': 2, 'nr': 2, 'cyc': 1, 'heavy': 1, 'sg': 2, 'hasin': 1, 'src': 1, 'lt': 2, 'rw': 2, 'same': 1}
+
+
+def gen_datalog(r):
+    nodes = list('abcdef')[:r.randint(3, 6)]
+    prog = [f'n({x}).' for x in nodes]
+    prog += [f'e({r.choice(nodes)}, {r.choice(nodes)}).' for _ in range(r.randint(3, 9))]
+    prog += [f'w({x}, {r.randint(0, 6)}).' for x in r.sample(nodes, r.randint(1, len(nodes)))]
+    picks = r.sample(list(DL_RULES), r.randint(1, 4))
+    if any(p in DL_NEEDS_R for p in picks) and not any(p.startswith('r_') for p in picks):
+        picks.append(r.choice(['r_left', 'r_right', 'r_double']))
+    rs = [p for p in picks if p.startswith('r_')]
+    picks = [p for p in picks if not p.startswith('r_')] + rs[:1]
+    for p in picks: prog += DL_RULES[p]
+    heads = sorted({re.match(r'(\w+)\(', c).group(1) for p in picks for c in DL_RULES[p]})
+    h = r.choice(heads)
+    args = [r.choice(nodes) if r.random() < 0.3 else ['X', 'Y'][i] for i in range(DL_HEADS[h])]
+    q = f'{h}({", ".join(args)})'
+    if r.random() < 0.2 and 'X' in args: q = f'{q}, \\+ e(X, X)'
+    return 'datalog', '\n'.join(prog), q, [f'{x}/{DL_HEADS[x]}' for x in heads]
+
+
+def gen_dynamic(r):
+    g = Gen(r)
+    vals = [A('a'), A('b'), 1, 2, S('f', A('a'))]
+    prog = [':- dynamic d/1.'] if r.random() < 0.6 else []
+    if prog and r.random() < 0.5: prog += [clause(S('d', v)) for v in r.sample(vals, r.randint(1, 3))]
+    X = g.var('X')
+    ops, has_d2 = [], False
+    for _ in range(r.randint(1, 5)):
+        k = r.random()
+        if k < 0.3: ops.append(S('assertz', S('d', r.choice(vals))))
+        elif k < 0.45: ops.append(S('asserta', S('d', r.choice(vals))))
+        elif k < 0.6: ops.append(S('retract', S('d', r.choice(vals + [g.var('R')]))))
+        elif k < 0.7: ops.append(S('retractall', S('d', r.choice([g.var('_'), r.choice(vals)]))))
+        elif k < 0.8: ops.append(S(';', conj([S('d', X), S('assertz', S('d', S('g', X))), A('fail')]), A('true')))
+        elif k < 0.9: ops.append(S('assertz', S(':-', S('d2', X), conj([S('d', X), S('\\==', X, A('b'))])))); has_d2 = True
+        else: ops.append(S('findall', X, S('retract', S('d', X)), g.var('Gone')))
+    if not prog and any('retract(' in text(o) for o in ops):
+        prog = [':- dynamic d/1.']  # SWI's retract/1 on an unknown predicate depends on compiler stubs; ISO says fail
+    ops.append(S('findall', X, S('d', X), g.var('L')))
+    if has_d2 and r.random() < 0.7: ops.append(S('findall', X, S('d2', X), g.var('L2')))
+    return 'prolog', '\n'.join(prog), text(conj(ops)), []
+
+
+def gen_catch(r):
+    g = Gen(r)
+    X, E = g.var('X'), g.var('E')
+    def goal(d):
+        k = r.randrange(10)
+        if d > 0 and k == 0: return S('catch', goal(d - 1), catcher(), recovery(d - 1))
+        return [lambda: S('throw', A('t')), lambda: S('throw', S('f', X)), lambda: S('is', X, S('/', 1, 0)),
+                lambda: S('atom_length', g.var('U'), g.var('N')), lambda: A('undefined_p'), lambda: A('true'),
+                lambda: S('member', X, mklist([1, 2, 3])), lambda: S('is', X, S('+', A('foo'), 1)),
+                lambda: conj([S('member', X, mklist([1, 2])), S('>', X, 1), S('throw', S('big', X))]),
+                lambda: S('atom_codes', 1, 2)][k]()
+    n = iter(range(100))
+    def catcher():
+        # Fresh variables per catcher: SWI tries a catcher before undoing bindings (documented), ISO after.
+        i = next(n)
+        return r.choice([A('t'), S('f', g.var(f'V{i}')), S('error', g.var(f'E{i}'), g.var('_')), g.var(f'Any{i}'), A('other'),
+                         S('error', S('type_error', g.var(f'T{i}'), g.var(f'C{i}')), g.var('_')), S('big', g.var(f'B{i}'))])
+    def recovery(d):
+        return r.choice([A('true'), S('=', g.var('Y'), A('caught')), S('throw', A('r')), A('fail')] + ([goal(d)] if d > 0 else []))
+    q = S('catch', goal(2), catcher(), recovery(1))
+    if r.random() < 0.3: q = conj([q, S('throw', A('after'))]) if r.random() < 0.3 else S('findall', X, q, g.var('L'))
+    return 'prolog', '', text(q), []
+
+
+def gen_strings(r):
+    alphabet = 'ab 12-x\'"\\\n'
+    def lit():
+        s = ''.join(r.choice(alphabet) for _ in range(r.randint(0, 5)))
+        return '"' + s.replace('\\', '\\\\').replace('"', '""').replace('\n', '\\n') + '"'
+    digits = lambda: '"' + str(r.randint(-50, 999)) + '"'
+    k = r.randrange(8)
+    q = ['X = ' + lit(), f'atom_codes(A, {lit()})', f'append(X, Y, {lit()})', f'number_codes(N, {digits()})',
+         f'length({lit()}, N)', f'atom_codes(abc, {lit()})', f'msort({lit()}, L)',
+         f'append({lit()}, {lit()}, L), atom_codes(A, L)'][k]
+    if k == 2: q += ', length(X, 1)'
+    return 'prolog', '', q, []
+
+
+OPS2 = ['+', '-', '*', '/', '**', '^', 'mod', 'rem', ':', '=', '<', '>=', ',', ';', '->', ':-', '-->', 'is', '=..', '@<', '\\=', '//', 'xor', '>>', '\\/']
+OPS1 = ['-', '+', '\\+', '\\', ':-', '?-', 'dynamic']
+OP_ATOMS = ['-', '+', '*', 'mod', 'is', ':-', ',', '|', '[]', '{}', '\\+', 'dynamic', ';', '->', '.']
+
+
+def gen_terms(r):
+    "Operator-heavy ground terms: checks the writer (and reader) against SWI's writeq."
+    def t(d):
+        k = r.random()
+        if d <= 0 or k < 0.25:
+            return r.choice([A(r.choice(OP_ATOMS)), A(r.choice(['a', 'b', "it's", 'a\nb', 'A', '_x', 'é', 'ab c', '\\'])),
+                             r.choice([1, -1, 0, 2.5, -2.5, -0.0, 1.0e-10, 2**70, -(2**70), 10])])
+        if k < 0.6: return S(r.choice(OPS2), t(d - 1), t(d - 1))
+        if k < 0.78: return S(r.choice(OPS1), t(d - 1))
+        if k < 0.86: return mklist([t(d - 1) for _ in range(r.randint(0, 3))])
+        if k < 0.92: return S('{}', t(d - 1))
+        return S(r.choice(['f', '-', 'mod', '+']), *[t(d - 1) for _ in range(r.randint(1, 3))])
+    g = Gen(r)
+    goals = [S('=', g.var(f'T{i}'), t(3)) for i in range(r.randint(1, 3))]
+    return 'prolog', '', text(conj(goals)), []
+
+
+def gen_atoms(r):
+    "Text builtins in all modes, with bad types."
+    g = Gen(r)
+    vals = [A(x) for x in ['', 'abc', 'é', '12', '-3', '1.5', '0x1F', ' 7', 'a b', "it's", '1e3', '0.0', '-', '1.0Inf']] + \
+           [12, -3, 1.5, 0, 2**65, S('f', A('a')), mklist([A('a')])]
+    V = lambda n: g.var(n)
+    pick = lambda: r.choice(vals)
+    k = r.randrange(12)
+    if k == 0:
+        a, b = r.choice(vals[:9]), r.choice(vals[:9])
+        args = [a, b, A(a.name + b.name) if r.random() < 0.8 else pick()]
+        for i in r.sample(range(3), r.randint(0, 2)): args[i] = V('ABC'[i])
+        q = S('atom_concat', *args)
+    elif k == 1: q = S('atom_concat', V('A'), V('B'), r.choice(vals[:9]))
+    elif k == 2: q = S('atom_length', r.choice([pick(), V('X')]), r.choice([V('N'), r.randint(-1, 4), A('x')]))
+    elif k == 3: q = S(r.choice(['atom_chars', 'atom_codes']), pick(), V('L'))
+    elif k == 4: q = S(r.choice(['atom_chars', 'atom_codes']), V('A'), r.choice([
+        mklist([A(c) for c in 'ab']), mklist([97, 98]), mklist([A('a'), V('X')]), mklist([]), mklist([A('ab')]), mklist([-1]), A('x')]))
+    elif k == 5: q = S('char_code', r.choice([A('a'), A('ab'), V('C'), 1]), r.choice([V('N'), 98, -1, A('x')]))
+    elif k == 6: q = S('atom_number', r.choice(vals[:14] + [V('A'), 12]), r.choice([V('N'), 12, 1.5]))
+    elif k == 7: q = S('number_codes', V('N'), r.choice([mklist([ord(c) for c in x]) for x in ['12', '-3', ' 7', '1.5e3', '0x1F', 'a', '', '0\'a', '1.0Inf']]))
+    elif k == 8: q = S('number_codes', r.choice([12, -3, 1.5, 2**65, A('a')]), V('L'))
+    elif k == 9: q = S(r.choice(['atom', 'number', 'atomic', 'compound', 'integer', 'float', 'is_list', 'var', 'nonvar', 'ground']), pick())
+    elif k == 10: q = S('atom_concat', pick(), pick(), V('C'))
+    else: q = S('atom_length', S('f', A('a')), V('N'))
+    return 'prolog', '', text(q), []
+
+
+def gen_order(r):
+    "Standard order of terms over mixed types (no variables: their order is implementation-defined)."
+    g = Gen(r)
+    pool = [1, 1.0, 0.5, 0, -0.0, 0.0, -1, 2**70, -1.0e20, 1.0e20, 3, 2.9999999999999996, A('a'), A('b'), A('é'),
+            S('f', A('a')), S('f', A('b')), S('f', A('a'), A('b')), S('g', A('a')), mklist([1]), mklist([1, 2]), S('-', 1, 2)]
+    items = lambda: mklist([r.choice(pool) for _ in range(r.randint(0, 6))])
+    k = r.randrange(5)
+    if k == 0: q = S(r.choice(['msort', 'sort']), items(), g.var('L'))
+    elif k == 1: q = S('compare', g.var('O'), r.choice(pool), r.choice(pool))
+    elif k == 2: q = S(r.choice(['@<', '@>', '@=<', '@>=', '==', '\\==']), r.choice(pool), r.choice(pool))
+    elif k == 3: q = conj([S('msort', items(), g.var('L')), S('sort', g.var('L'), g.var('S'))])
+    else: q = S(r.choice(['=:=', '<', '>=', '=\\=']), r.choice(pool[:12]), r.choice(pool[:12]))
+    return 'prolog', '', text(q), []
+
+
+REC_PROGS = [
+    ('len([], N, N).\nlen([_|T], A, N) :- A1 is A + 1, len(T, A1, N).', 'len({L}, 0, N)'),
+    ('sum([], 0).\nsum([X|Xs], S) :- sum(Xs, S0), S is S0 + X.', 'sum({NL}, S)'),
+    ('nrev([], []).\nnrev([H|T], R) :- nrev(T, RT), append(RT, [H], R).', 'nrev({L}, R)'),
+    ('mx([X], X) :- !.\nmx([X|Xs], M) :- mx(Xs, M0), (X > M0 -> M = X ; M = M0).', 'mx({NL}, M)'),
+    ('fib(0, 0) :- !.\nfib(1, 1) :- !.\nfib(N, F) :- N1 is N - 1, N2 is N - 2, fib(N1, F1), fib(N2, F2), F is F1 + F2.', 'fib({N}, F)'),
+    ('mem(X, [X|_]).\nmem(X, [_|T]) :- mem(X, T).', 'mem(X, {L})'),
+    ('mem1(X, [X|_]) :- !.\nmem1(X, [_|T]) :- mem1(X, T).', 'mem1(X, {L})'),
+    ('cnt(_, [], 0).\ncnt(X, [X|T], N) :- !, cnt(X, T, N0), N is N0 + 1.\ncnt(X, [_|T], N) :- cnt(X, T, N).', 'cnt({E}, {L}, N)'),
+    ('del(X, [X|T], T).\ndel(X, [H|T], [H|R]) :- del(X, T, R).', 'del(X, {L}, R)'),
+    ('perm([], []).\nperm(L, [X|P]) :- del(X, L, R), perm(R, P).\ndel(X, [X|T], T).\ndel(X, [H|T], [H|R]) :- del(X, T, R).', 'perm({S}, P)'),
+    ('pos(X) :- X > 0.\nflt([], []).\nflt([X|Xs], Ys) :- ( pos(X) -> Ys = [X|Ys1] ; Ys = Ys1 ), flt(Xs, Ys1).', 'flt({NL}, Ys)'),
+    ('cd(0) :- !.\ncd(N) :- N1 is N - 1, cd(N1).', 'cd({N})'),
+    ('ev(0).\nev(N) :- N > 0, N1 is N - 2, ev(N1).', 'ev({N})'),
+    ('pal(L) :- reverse(L, L).', 'pal({L})'),
+    ('rng(N, N, [N]) :- !.\nrng(I, N, [I|T]) :- I < N, I1 is I + 1, rng(I1, N, T).', 'rng({N}, {N2}, L)'),
+]
+
+
+def gen_recursion(r):
+    prog, q = r.choice(REC_PROGS)
+    elems = [A('a'), A('b'), 1, 2, 3]
+    fill = dict(L=text(mklist([r.choice(elems) for _ in range(r.randint(0, 5))])),
+                NL=text(mklist([r.randint(-5, 9) for _ in range(r.randint(0, 6))])),
+                S=text(mklist(r.sample([A('a'), A('b'), A('c'), A('d')], r.randint(0, 3)))),
+                N=str(r.randint(-1, 12)), N2=str(r.randint(-1, 12)), E=text(r.choice(elems)))
+    lines = prog.split('\n')
+    if r.random() < 0.25 and len(lines) > 1: lines.reverse()  # clause order matters in Prolog
+    return 'prolog', '\n'.join(lines), q.format(**fill), []
+
+
+GENERATORS = {'unify': gen_unify, 'arith': gen_arith, 'control': gen_control, 'lists': gen_lists,
+              'datalog': gen_datalog, 'dynamic': gen_dynamic, 'catch': gen_catch, 'strings': gen_strings,
+              'terms': gen_terms, 'atoms': gen_atoms, 'order': gen_order, 'recursion': gen_recursion}
+
+
+def make_cases(n, seed, kinds, only=None):
+    out = []
+    for i in range(n):
+        if only is not None and i not in only: continue
+        kind = kinds[i % len(kinds)]
+        r = random.Random(f'{seed}:{i}')
+        mode, prog, q, tabled = GENERATORS[kind](r)
+        out.append(dict(id=f'{seed}_{i}', kind=kind, mode=mode, program=prog, query=q, tabled=tabled))
+    return out
+
+
+# ---------- running ----------
+
+def run_plogic(c):
+    r = check(c['program'], c['query'], mode=c['mode'], max_steps=PLOGIC_STEPS, max_solutions=_max(c))
+    return dict(status=r.status, category=(r.error or {}).get('category'), solutions=r.solutions,
+                message=(r.error or {}).get('message'))
+
+
+def _max(c): return MAX_DATALOG if c['mode'] == 'datalog' else MAX_SOLUTIONS
+
+
+def _pl_string(s): return '"' + s.replace('\\', '\\\\').replace('"', '\\"').replace('\n', '\\n') + '"'
+
+
+def run_swi(cases, batch=200, timeout=120):
+    """Run cases through SWI in batches. A batch that stalls (no case should take more than its 10 s limit)
+    marks its next unfinished case as `crash` and resumes after it in a fresh process."""
+    out = {}
+    todo = list(cases)
+    while todo:
+        chunk, todo = todo[:batch], todo[batch:]
+        stdout, stalled = _swi_batch(chunk, timeout)
+        _parse_swi(stdout, chunk, out)
+        if stalled:
+            rest = [c for c in chunk if c['id'] not in out]
+            if rest:
+                out[rest[0]['id']] = dict(status='crash', category=None, solutions=[])
+                todo = rest[1:] + todo
+        for c in chunk:
+            if not stalled: out.setdefault(c['id'], dict(status='crash', category=None, solutions=[]))
+    return out
+
+
+def _swi_batch(chunk, timeout):
+    src = ''.join(f"case({i}, {_pl_string(c['program'])}, {_pl_string(c['query'])}, [{', '.join(c['tabled'])}], {_max(c)}).\n"
+                  for i, c in enumerate(chunk))
+    try:
+        p = subprocess.run(['swipl', '--no-tty', '-q', str(DRIVER)], input=src, capture_output=True, text=True,
+                           timeout=timeout)
+        return p.stdout, False
+    except subprocess.TimeoutExpired as e:
+        return (e.stdout.decode() if isinstance(e.stdout, bytes) else (e.stdout or '')), True
+
+
+def _parse_swi(stdout, chunk, out):
+        cur = None
+        for line in stdout.splitlines():
+            if line.startswith('CASE '):
+                cur = dict(status=None, category=None, solutions=[]); idx = int(line[5:])
+            elif cur is None: continue
+            elif line.startswith('SOL'):
+                line = re.sub(r"\bm_\d+:", '', line)  # each case runs in module m_<i>; SWI qualifies some terms with it
+                cur['solutions'].append(dict(kv.split('=', 1) for kv in line.split('\t')[1:]))
+            elif line.startswith('END '):
+                parts = line.split()
+                cur['status'] = parts[1]; cur['category'] = parts[2] if len(parts) > 2 else None
+            elif line == 'ENDCASE':
+                out[chunk[idx]['id']] = cur; cur = None
+
+
+def _strip_context(s):
+    "Replace the arguments of every `context(...)` in term text by `_`: ISO leaves the context implementation-defined."
+    out, i, n = [], 0, len(s)
+    while i < n:
+        j = s.find('context(', i)
+        if j < 0 or (j > 0 and (s[j - 1].isalnum() or s[j - 1] == '_')): 
+            if j < 0: out.append(s[i:]); break
+            out.append(s[i:j + 8]); i = j + 8; continue
+        out.append(s[i:j] + 'context(_)')
+        k, depth, q = j + 8, 1, None
+        while k < n and depth:
+            c = s[k]
+            if q:
+                if c == '\\': k += 1
+                elif c == q: q = None
+            elif c in "'\"`": q = c
+            elif c == '(': depth += 1
+            elif c == ')': depth -= 1
+            k += 1
+        i = k
+    return ''.join(out)
+
+
+def _short(x, n=300):
+    t = str(x)
+    return t if len(t) <= n else t[:n] + f'... ({len(t)} chars)'
+
+
+def compare(c, p, s):
+    "None if the engines agree; 'limit' if a budget ran out; otherwise a short signature of the disagreement."
+    if p['status'] == 'limit' or s['status'] in ('limit', 'crash'): return 'limit'
+    if p['status'] != s['status'] or p['category'] != s['category']:
+        return f"status: plogic {p['status']}/{p['category']} vs swi {s['status']}/{s['category']}"
+    norm = lambda sols: [{k: _strip_context(v) for k, v in sol.items()} for sol in sols]
+    ps, ss = norm(p['solutions']), norm(s['solutions'])
+    if c['mode'] == 'datalog': ps, ss = sorted(map(json.dumps, ps)), sorted(map(json.dumps, ss))
+    if ps != ss: return 'solution count' if len(ps) != len(ss) else 'solution text'
+    return None
+
+
+def run(cases):
+    t = time.time()
+    swi = run_swi(cases)
+    results = [(c, p, swi[c['id']], compare(c, p, swi[c['id']])) for c in cases for p in [run_plogic(c)]]
+    return results, time.time() - t
+
+
+def to_toml(c, s):
+    def lit(x): return "'''\n" + x + "\n'''" if '\n' in x or "'" in x else f"'{x}'"
+    def val(v): return json.dumps(v, ensure_ascii=False)
+    strip = any('context(' in v for sol in s['solutions'] for v in sol.values())  # implementation-defined: compare without it
+    sols = ', '.join('{ ' + ', '.join(f'{k} = {val(_strip_context(v) if strip else v)}' for k, v in sol.items()) + ' }' if sol else '{}'
+                     for sol in s['solutions'])
+    exp = f'status = "{s["status"]}"' + (f', category = "{s["category"]}"' if s['category'] else '') + f', solutions = [ {sols} ]'
+    lines = ['[[case]]', f'name = "gen_{c["kind"]}_{c["id"]}"', f'modes = ["{c["mode"]}"]', f'program = {lit(c["program"])}',
+             f'query = {lit(c["query"])}', f'options = {{ max_solutions = {_max(c)} }}']
+    if c['mode'] == 'datalog': lines.append('order = "set"')
+    if strip: lines.append('strip_context = true')
+    lines.append(f'expect = {{ {exp} }}')
+    return '\n'.join(lines) + '\n'
+
+
+def main(argv=None):
+    ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    ap.add_argument('--n', type=int, default=400)
+    ap.add_argument('--seed', default='1')
+    ap.add_argument('--kinds', nargs='+', default=list(GENERATORS), choices=list(GENERATORS))
+    ap.add_argument('--only', type=int, nargs='+', help='run only these case indexes')
+    ap.add_argument('--out', default='runs/diff.jsonl', help='mismatches, one JSON object per line')
+    ap.add_argument('--replay', help='re-run the cases in a mismatch file')
+    ap.add_argument('--emit', help='append agreeing cases to this conformance TOML file')
+    ap.add_argument('--per-kind', type=int, default=25, help='with --emit: at most this many new cases per kind')
+    ap.add_argument('--show', type=int, default=2, help='examples to print per signature')
+    ap.add_argument('--query', nargs='+', help='triage: run these queries through both engines and print both results')
+    ap.add_argument('--program', default='', help='with --query: the program text')
+    ap.add_argument('--mode', default='prolog', choices=['prolog', 'datalog'])
+    a = ap.parse_args(argv)
+    if a.query:
+        cases = [dict(id=f'q_{i}', kind='query', mode=a.mode, program=a.program, query=q, tabled=[]) for i, q in enumerate(a.query)]
+        for c, p, s, sig in run(cases)[0]:
+            show = lambda r: f"{r['status']:5} {r['category'] or '':22} {_short(r['solutions'][:3])}"
+            print(f"{'  ' if sig is None else '!!' if sig != 'limit' else '..'} {c['query']}\n     plogic {show(p)}\n     swi    {show(s)}")
+        return 0
+    if a.replay: cases = [json.loads(l)['case'] for l in open(a.replay)]
+    else: cases = make_cases(a.n, a.seed, a.kinds, set(a.only) if a.only else None)
+    results, dt = run(cases)
+    tally, groups = Counter(), defaultdict(list)
+    for c, p, s, sig in results:
+        tally[(c['kind'], 'agree' if sig is None else 'limit' if sig == 'limit' else 'MISMATCH')] += 1
+        if sig and sig != 'limit': groups[(c['kind'], sig)].append((c, p, s))
+    print(f'{len(results)} cases in {dt:.0f}s')
+    for kind in sorted({k for k, _ in tally}):
+        print(f'  {kind:8} agree {tally[(kind, "agree")]:5}   limit {tally[(kind, "limit")]:4}   MISMATCH {tally[(kind, "MISMATCH")]:4}')
+    out = Path(a.out); out.parent.mkdir(parents=True, exist_ok=True)
+    with out.open('w') as f:
+        for (kind, sig), items in sorted(groups.items(), key=lambda kv: -len(kv[1])):
+            print(f'\n[{kind}] {sig}  x{len(items)}')
+            for c, p, s in items[:a.show]:
+                print(f"  id {c['id']}  query: {c['query']}")
+                if c['program']: print('  program: ' + c['program'].replace('\n', '\n           '))
+                print(f"  plogic: {p['status']} {p['category'] or ''} {_short(p['solutions'][:4])} {p['message'] or ''}")
+                print(f"  swi:    {s['status']} {s['category'] or ''} {_short(s['solutions'][:4])}")
+            for c, p, s in items: f.write(json.dumps(dict(signature=sig, case=c, plogic=p, swi=s), ensure_ascii=False) + '\n')
+    if a.emit:
+        emitted, per = [], Counter()
+        existing = Path(a.emit).read_text() if Path(a.emit).exists() else ''
+        key = lambda block: re.sub(r'^(name|options|expect) = .*$', '', block, flags=re.M).strip()  # program + query + modes
+        seen = {key(b) for b in existing.split('\n[[case]]')[1:]}
+        for c, p, s, sig in results:
+            q = to_toml(c, s)
+            k = key(q.split('[[case]]', 1)[1])
+            if sig is None and per[c['kind']] < a.per_kind and k not in seen:
+                seen.add(k); per[c['kind']] += 1; emitted.append(q)
+        with open(a.emit, 'a') as f:
+            if not existing: f.write('# Generated by tools/difftest.py: random cases on which plogic and SWI-Prolog 11 agree.\n'
+                                     '# Regenerate with tools/difftest.py --emit; do not edit by hand.\n')
+            for b in emitted: f.write('\n' + b)
+        print(f'\nemitted {len(emitted)} cases to {a.emit}: {dict(per)}')
+    return sum(len(v) for v in groups.values())
+
+
+if __name__ == '__main__':
+    sys.exit(1 if main() else 0)

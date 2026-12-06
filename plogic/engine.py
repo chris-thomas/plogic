@@ -141,6 +141,10 @@ class Engine:
             else: self._add_prolog(clauses)
         except PlogicError as e:
             return Result('error', error=e.to_dict())
+        except RecursionError:
+            return Result('error', error={'category': 'resource_error', 'message': 'term too deeply nested'})
+        except Exception as e:  # a bug in plogic: report it rather than crash the host
+            return Result('error', error={'category': 'internal_error', 'message': f'plogic bug: {type(e).__name__}: {e}'})
         return Result('ok')
 
     def _directive(self, d, c):
@@ -234,6 +238,8 @@ class Engine:
             r.status, r.error = 'error', e.to_dict()
         except RecursionError:
             r.status, r.error = 'error', {'category': 'resource_error', 'message': 'term too deeply nested'}
+        except Exception as e:  # a bug in plogic: report it rather than crash the host
+            r.status, r.error = 'error', {'category': 'internal_error', 'message': f'plogic bug: {type(e).__name__}: {e}'}
         m = out.get('machine')
         r.steps = m.steps if m is not None else out.get('steps', 0)
         if trace:

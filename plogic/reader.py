@@ -9,7 +9,7 @@
 Errors are `PlogicError('syntax_error', ...)`, with `line` and `col` (1-based).
 """
 import re
-from .terms import Atom, Var, Struct, NIL, mklist
+from .terms import Atom, Var, Struct, NIL, mklist, str_int
 from .errors import PlogicError
 
 __all__ = ['OPS_INFIX', 'OPS_PREFIX', 'Clause', 'read_program', 'read_term', 'tokenize']
@@ -22,8 +22,8 @@ OPS_INFIX = {
     '@<': (700, 'xfx'), '@>': (700, 'xfx'), '@=<': (700, 'xfx'), '@>=': (700, 'xfx'),
     '=..': (700, 'xfx'), 'is': (700, 'xfx'), '=:=': (700, 'xfx'), '=\\=': (700, 'xfx'),
     '<': (700, 'xfx'), '>': (700, 'xfx'), '=<': (700, 'xfx'), '>=': (700, 'xfx'),
-    ':': (200, 'xfy'), '+': (500, 'yfx'), '-': (500, 'yfx'), '/\\': (500, 'yfx'), '\\/': (500, 'yfx'),
-    'xor': (500, 'yfx'), '*': (400, 'yfx'), '/': (400, 'yfx'), '//': (400, 'yfx'), 'rem': (400, 'yfx'),
+    ':': (600, 'xfy'), '+': (500, 'yfx'), '-': (500, 'yfx'), '/\\': (500, 'yfx'), '\\/': (500, 'yfx'),
+    'xor': (400, 'yfx'), '*': (400, 'yfx'), '/': (400, 'yfx'), '//': (400, 'yfx'), 'rem': (400, 'yfx'),
     'mod': (400, 'yfx'), 'div': (400, 'yfx'), '<<': (400, 'yfx'), '>>': (400, 'yfx'),
     '**': (200, 'xfx'), '^': (200, 'xfy'),
 }
@@ -121,7 +121,7 @@ def _number(src, i, err):
         if base:
             j = i + 2
             while j < n and (src[j].isalnum() or src[j] == '_'): j += 1
-            try: return j, int(src[i + 2:j].replace('_', ''), base)
+            try: return j, str_int(src[i + 2:j].replace('_', ''), base)
             except ValueError: err(f'bad number {src[i:j]!r}', i)
     def digits(j):
         while j < n and (src[j] in DIGITS or (src[j] == '_' and j + 1 < n and src[j + 1] in DIGITS)): j += 1
@@ -135,7 +135,9 @@ def _number(src, i, err):
         if j < n and src[j] in '+-': j += 1
         if j < n and src[j] in DIGITS: i = digits(j); is_float = True
     text = src[start:i].replace('_', '')
-    return i, float(text) if is_float else int(text)
+    if is_float and src.startswith('Inf', i): return i + 3, float('inf')  # SWI's special floats: 1.0Inf, 1.5NaN
+    if is_float and src.startswith('NaN', i): return i + 3, float('nan')
+    return i, float(text) if is_float else str_int(text)
 
 
 def _quoted(src, i, err):
@@ -282,7 +284,9 @@ class Parser:
             return -nt.val, 0
         if can_be_op and name in OPS_PREFIX and self.starts_term(nt):
             p, typ = OPS_PREFIX[name]
-            if p > maxp: p = 999
+            if p > maxp:  # e.g. `X = \+ a`: SWI and ISO reject it (operator_clash)
+                self.err(f'operator priority clash: `{name}` (priority {p}) is an operand of an operator that allows at most '
+                         f'{maxp} here; add parentheses, e.g. `({name} ...)`')
             arg, _ = self.parse(p - 1 if typ == 'fx' else p)
             return Struct(name, (arg,)), p
         prec = 0

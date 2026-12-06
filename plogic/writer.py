@@ -8,13 +8,13 @@ Unbound variables print as `_`.
 """
 import math
 from decimal import Decimal
-from .terms import Atom, Var, Struct, deref
+from .terms import Atom, Var, Struct, deref, int_str
 from .reader import OPS_INFIX, OPS_PREFIX, SYMBOL_CHARS
 
 __all__ = ['fmt', 'fmt_atom', 'fmt_float']
 
 SOLO = {'[]', '!', ';', '{}'}
-_ESC = {'\\': '\\\\', "'": "\\'", '\n': '\\n', '\t': '\\t', '\r': '\\r', '\0': '\\0', '\a': '\\a',
+_ESC = {'\\': '\\\\', "'": "\\'", '\n': '\\n', '\t': '\\t', '\r': '\\r', '\0': '\\0\\', '\a': '\\a',
         '\b': '\\b', '\f': '\\f', '\v': '\\v'}
 
 
@@ -26,9 +26,18 @@ def _plain(name):
     return all(c in SYMBOL_CHARS for c in name) and not name.startswith('/*') and name != '.'
 
 
+def _esc(c):
+    "Escape for one char in a quoted atom, as SWI-Prolog writes it: `\\n`, `\\0\\`, `\\x1B\\` (other controls)."
+    e = _ESC.get(c)
+    if e is not None: return e
+    o = ord(c)
+    if o < 32 or 127 <= o < 160: return f'\\x{o:X}\\'
+    return c
+
+
 def fmt_atom(name, quoted=True):
     if not quoted or _plain(name): return name
-    return "'" + ''.join(_ESC.get(c, c) for c in name) + "'"
+    return "'" + ''.join(map(_esc, name)) + "'"
 
 
 def fmt_float(x):
@@ -54,7 +63,7 @@ def fmt_float(x):
     return f'{sign}{digits[:decpt]}.{digits[decpt:]}'
 
 
-def _is_op_atom(t): return type(t) is Atom and (t.name in OPS_INFIX or t.name in OPS_PREFIX)
+def _is_op_atom(t): return type(t) is Atom and (t.name in OPS_INFIX or t.name in OPS_PREFIX or t.name == '.')  # SWI writes `a=('.')`
 
 
 class _W:
@@ -78,7 +87,7 @@ class _W:
         t = deref(t)
         tt = type(t)
         if tt is Var: return self.emit(t.name if self.varnames and t.name else '_')
-        if tt is int: return self.emit(str(t))
+        if tt is int: return self.emit(int_str(t))
         if tt is float: return self.emit(fmt_float(t))
         if tt is Atom:
             if oparg and _is_op_atom(t): return self.paren(lambda: self.atom(t))
@@ -96,24 +105,27 @@ class _W:
             def body():
                 self.operand(args[0], lp)
                 if name == ',': self.emit(',')
-                elif name[0].isalpha(): self.out.append(' ' + name + ' ')
-                else: self.emit(fmt_atom(name, self.quoted))
+                else:
+                    # SWI spaces an operator only where tokens would merge (`[a|b]is c`); an alphanumeric one that
+                    # needed a space before gets one after too (`0 is (->)`, but `(;)rem(*)`)
+                    n0 = len(self.out)
+                    self.emit(fmt_atom(name, self.quoted))
+                    if name[0].isalpha() and len(self.out) - n0 == 2: self.out.append(' ')
                 self.operand(args[1], rp, after_op=True)
             return self.paren(body) if p > maxp else body()
-        if len(args) == 1 and name in OPS_PREFIX and name not in ('-', '+') or \
-           len(args) == 1 and name in ('-', '+') and not isinstance(deref(args[0]), (int, float)):
+        if len(args) == 1 and name in OPS_PREFIX and not (name == '-' and type(deref(args[0])) in (int, float)):
             p, typ = OPS_PREFIX[name]
             ap = p - 1 if typ == 'fx' else p
             def body():
                 self.emit(fmt_atom(name, self.quoted))
-                a = deref(args[0])
-                if name[0].isalpha() or _is_op_atom(a) or (type(a) is Struct and a.name in OPS_PREFIX and len(a.args) == 1 and a.name[0].isalpha()):
-                    self.out.append(' ')
                 at = len(self.out)
                 self.operand(args[0], ap, after_op=True)
-                if self.out[at] == '(' and self.out[at - 1] != ' ': self.out.insert(at, ' ')  # `- (1+2)`, as SWI writes it
+                if name[0].isalpha() and self.out[at][:1] in SYMBOL_CHARS:  # `dynamic -a`, not `dynamic-a` (reads as infix -)
+                    self.out.insert(at, ' ')
+                if self.out[at] in ('(', '{'): self.out.insert(at, ' ')  # `- (1+2)`, `:- {a}`, as SWI
+                elif self.out[at] == ' ' and at + 1 < len(self.out) and self.out[at + 1] in ('(', '{'): pass
             return self.paren(body) if p > maxp else body()
-        if len(args) == 1 and name in ('-', '+'):  # -(1) must not read back as the number -1
+        if len(args) == 1 and name == '-':  # -(1) must not read back as the number -1 (`+1` is +(1), as SWI writes it)
             self.emit(name); self.out.append(' '); self.write(args[0], 200)
             return
         self.atom(Atom(name))
@@ -125,8 +137,8 @@ class _W:
 
     def operand(self, t, maxp, after_op=False):
         t = deref(t)
-        if after_op and type(t) in (int, float) and t < 0:
-            self.out.append(' '); self.out.append(str(t) if type(t) is int else fmt_float(t))
+        if after_op and type(t) in (int, float) and (t < 0 or type(t) is float and math.copysign(1.0, t) < 0):
+            self.emit(int_str(t) if type(t) is int else fmt_float(t))  # `a- -1`, but `a,-1` and `a xor-1`, as SWI
             return
         self.write(t, maxp, oparg=True)
 

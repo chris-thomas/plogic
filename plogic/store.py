@@ -6,6 +6,7 @@
 >>> t.undo(0); X.ref is None
 True
 """
+import math
 from functools import cmp_to_key
 from .terms import Atom, Var, Struct, deref
 
@@ -44,6 +45,7 @@ def unify(a, b, trail):
             if tb is not Struct or a.name != b.name or len(a.args) != len(b.args): return False
             stack.extend(zip(a.args, b.args))
         elif ta is not tb or a != b: return False
+        elif ta is float and a == 0 and math.copysign(1.0, a) != math.copysign(1.0, b): return False  # -0.0 \= 0.0
     return True
 
 
@@ -68,6 +70,9 @@ def compare(a, b):
         if ra == 1:
             if a != b: return -1 if a < b else 1
             if type(a) is not type(b): return -1 if type(a) is float else 1
+            if type(a) is float and a == 0:  # -0.0 @< 0.0, as in SWI-Prolog
+                sa, sb = math.copysign(1.0, a), math.copysign(1.0, b)
+                if sa != sb: return -1 if sa < sb else 1
             continue
         if ra == 3: return -1 if a.name < b.name else 1
         la, lb = len(a.args), len(b.args)

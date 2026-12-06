@@ -8,8 +8,12 @@ Ideas kept out of v0.1 because PLAN.md doesn't list them:
 Known differences from SWI-Prolog (checked against SWI-Prolog 11.0.1):
 
 - SWI-Prolog 7+ distinguishes the reserved `[]` from the atom `'[]'`; plogic treats them as the same atom, as ISO does.
-- The reader doesn't accept SWI's special float syntax (`1.0Inf`, `1.5NaN`), although the writer produces it.
 - `"abc"` is a code list, as in ISO. SWI-Prolog 7+ reads it as a string object unless `double_quotes` is set to `codes`; `tools/verify_swi.py` sets it.
+- `catch/3` follows ISO: bindings made since the `catch/3` call are undone before the catcher is unified with the ball. SWI-Prolog (documented) tries the catcher first, so a catcher variable that an inner `catch/3` bound can stop it matching.
+- `retract/1` on an unknown predicate fails, as in ISO. In SWI-Prolog it can instead succeed and make the predicate dynamic, if a compiled clause or query already mentions the predicate.
+- Text builtins given a compound (`atom_length(f(a), N)`, `atom_concat(f(a), b, X)`) raise `type_error(atomic, f(a))`; SWI-Prolog says `type_error(string, f(a))`.
+- The writer brackets a few terms SWI-Prolog leaves bare. These come from SWI 7's dict syntax, where `tag{...}` is a dict, so SWI writes `-dynamic{}` and `\\+{}< x` without brackets. plogic writes `-(dynamic{})` and `(\\+{})< x`, which read back the same in both. `tools/difftest.py` reports these as `terms` mismatches (about 2 in 1,000).
 - Errors that `catch/3` sees have the ISO formal term that SWI uses, but the context is `context(Name/Arity, Message)` with plogic's message, so compare only the formal term.
 
 `tools/verify_swi.py` checks the conformance expectations and `tools/compare_writer.py` checks the writer against a local `swipl`.
+`tools/difftest.py` runs random programs and queries through both engines and reports every disagreement; `tests/conformance/generated.toml` holds cases it produced on which the two agree.

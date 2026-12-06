@@ -6,7 +6,7 @@ A deterministic builtin is `fn(m, args) -> bool`, where `m` is the running
 and a `next_state` other than `None` leaves a choicepoint that calls `fn` again.
 """
 import math
-from .terms import Atom, Var, Struct, NIL, mklist, list_items, deref, indicator
+from .terms import Atom, Var, Struct, NIL, mklist, list_items, deref, indicator, int_str
 from .store import compare, sort_key, is_ground
 from .errors import PlogicError
 from .writer import fmt_float
@@ -38,6 +38,32 @@ def type_error(kind, culprit):
 
 
 def eval_error(what): return PlogicError('evaluation_error', f'arithmetic: {what}', culprit=what)
+
+
+def domain_error(domain, culprit):
+    from .writer import fmt
+    return PlogicError('domain_error', f'expected {domain}, found `{fmt(culprit)}`', Struct('domain_error', (Atom(domain), culprit)),
+                       domain=domain, culprit=fmt(culprit))
+
+
+MAX_INT_BITS = 1 << 23  # about 2.5 million decimal digits; bigger results are a resource_error, not a hang
+
+
+def _too_big(bits):
+    if bits > MAX_INT_BITS:
+        raise PlogicError('resource_error', f'arithmetic: the result would have about {bits:,} bits (the limit is {MAX_INT_BITS:,})',
+                          Struct('resource_error', (Atom('memory'),)))
+
+
+def _ipow(a, b):
+    "a ** b for ints, b >= 0, refusing results too big to compute."
+    if abs(a) > 1: _too_big(b * (abs(a).bit_length() - 1))
+    return a ** b
+
+
+def _mul(a, b):
+    if type(a) is int and type(b) is int and a and b: _too_big(a.bit_length() + b.bit_length() - 1)
+    return a * b
 
 
 # ---------- Arithmetic ----------
@@ -78,13 +104,25 @@ def _rem(a, b):
     return a - b * _tdiv(a, b)
 
 
+def _pow_exact(a, b):
+    "SWI-Prolog's integer results for powers with a float involved: x**0 is 1, 1**y is 1, 0**y is 0 (y > 0)."
+    if b == 0: return 1
+    if type(a) is int and a == 1: return 1
+    if type(a) is int and a == 0:
+        if b > 0: return 0
+        raise eval_error('zero_divisor')
+    return None
+
+
 def _pow_caret(a, b):
+    r = _pow_exact(a, b)
+    if r is not None: return r
     if type(a) is int and type(b) is int:
-        if b >= 0: return a ** b
+        if b >= 0: return _ipow(a, b)
         if a == 1: return 1
         if a == -1: return 1 if b % 2 == 0 else -1
         if a == 0: raise eval_error('zero_divisor')
-        raise type_error('float', a)  # SWI: int ^ negative int needs a float
+        return _fpow(a, b)  # SWI (prefer_rationals=false): 2 ^ -1 =:= 0.5
     return _fpow(a, b)
 
 
@@ -96,14 +134,12 @@ def _fpow(a, b):
     return r
 
 
-def _starstar(a, b):
-    if type(a) is int and type(b) is int and b >= 0: return a ** b
-    return _fpow(a, b)
+_starstar = _pow_caret  # SWI-Prolog 11 (prefer_rationals=false): `**` and `^` agree, e.g. 2 ** -1 =:= 0.5, -1 ** -2 =:= 1
 
 
 def _msb(a):
     _int(a, 'msb')
-    if a <= 0: raise type_error('positive integer', a)
+    if a <= 0: raise domain_error('not_less_than_one', a)
     return a.bit_length() - 1
 
 
@@ -127,32 +163,52 @@ def _sign(x):
 def _gcd(a, b): return math.gcd(_int(a, 'gcd'), _int(b, 'gcd'))
 
 
+def _order(x):
+    "Sort key for min/max: numeric value, with -0.0 just below 0 and 0.0 (as SWI-Prolog orders them)."
+    return (x, 0 if type(x) is float and x == 0 and math.copysign(1.0, x) < 0 else 1)
+
+
+def _minmax(want_max):
+    def f(a, b):
+        ka, kb = _order(a), _order(b)
+        if ka == kb: return a if type(a) is float else b  # equal mixed int/float: SWI returns the float
+        return (a if ka > kb else b) if want_max else (a if ka < kb else b)
+    return f
+
+
 def _float(x):
     try: return float(x)
     except OverflowError: raise eval_error('float_overflow')
 
 
 FUNCS = {
-    ('+', 2): lambda a, b: a + b, ('-', 2): lambda a, b: a - b, ('*', 2): lambda a, b: a * b,
+    ('+', 2): lambda a, b: a + b, ('-', 2): lambda a, b: a - b, ('*', 2): _mul,
     ('/', 2): _div, ('//', 2): _intdiv, ('mod', 2): _mod, ('rem', 2): _rem,
     ('^', 2): _pow_caret, ('**', 2): _starstar,
     ('-', 1): lambda a: -a, ('+', 1): lambda a: a, ('abs', 1): abs, ('sign', 1): _sign,
-    ('min', 2): lambda a, b: b if b < a else a, ('max', 2): lambda a, b: b if b > a else a,
+    ('min', 2): _minmax(False), ('max', 2): _minmax(True),
     ('gcd', 2): _gcd, ('msb', 1): _msb, ('truncate', 1): _trunc, ('integer', 1): _round,
     ('float', 1): _float,
 }
 
 
 def eval_arith(t):
-    "Evaluate an arithmetic expression, iteratively (deep left-nested sums are fine)."
+    """Evaluate an arithmetic expression, iteratively (deep left-nested sums are fine).
+
+    As in SWI-Prolog, arguments are evaluated right to left, and an unknown function is
+    reported after its arguments: `foo + 1/0` and `foo(1/0)` are evaluation errors.
+    """
     vals, stack = [], [t]
     while stack:
         x = stack.pop()
         if type(x) is tuple:
-            key, fn = x
+            key = x[0]
             n = key[1]
             args = vals[len(vals) - n:]
             del vals[len(vals) - n:]
+            args.reverse()
+            fn = FUNCS.get(key)
+            if fn is None: raise type_error('evaluable', f'{key[0]}/{n}')
             vals.append(fn(*args))
             continue
         x = deref(x)
@@ -160,11 +216,8 @@ def eval_arith(t):
         if tx is int or tx is float: vals.append(x)
         elif tx is Var: raise inst_error('arithmetic expression is not sufficiently instantiated')
         elif tx is Struct:
-            key = (x.name, len(x.args))
-            fn = FUNCS.get(key)
-            if fn is None: raise type_error('evaluable', f'{x.name}/{len(x.args)}')
-            stack.append((key, fn))
-            stack.extend(reversed(x.args))
+            stack.append(((x.name, len(x.args)),))
+            stack.extend(x.args)
         elif tx is Atom:
             if x.name == '[]' : raise type_error('evaluable', '[]/0')
             raise type_error('evaluable', f'{x.name}/0')
@@ -237,16 +290,21 @@ for _n, _f in _TYPES.items():
 def text_of(t, what='atomic'):
     t = deref(t)
     if type(t) is Atom: return t.name
-    if type(t) is int: return str(t)
+    if type(t) is int: return int_str(t)
     if type(t) is float: return fmt_float(t)
     if type(t) is Var: raise inst_error()
     raise type_error(what, t)
 
 
-def parse_number(s):
-    "The number that text `s` denotes (optional sign, Prolog syntax), or `None`."
+def parse_number(s, leading_layout=False):
+    """The number that text `s` denotes (optional sign, Prolog syntax), or `None`.
+
+    As in SWI-Prolog, `number_codes/2` allows leading layout (`leading_layout`) and
+    `atom_number/2` none; neither allows trailing layout.
+    """
     from .reader import tokenize
-    s = s.strip()
+    if leading_layout: s = s.lstrip()
+    if not s or s != s.strip(): return None
     neg = s.startswith('-')
     if neg or s.startswith('+'): s = s[1:]
     try: toks = tokenize(s)
@@ -255,23 +313,40 @@ def parse_number(s):
     return -toks[0].val if neg else toks[0].val
 
 
-def _text_list(t, kind):
-    "Text from a list of chars (kind='chars') or codes; None if partial."
+def _code_char(x):
+    "The character for code `x`, or a `type_error(character_code, x)` as SWI-Prolog raises."
+    if type(x) is int and 0 <= x <= 0x10FFFF: return chr(x)
+    raise type_error('character_code', x)
+
+
+def _text_list(t, kind=None):
+    """Text from a list of codes or of one-char atoms (SWI accepts either, whatever `kind`); None if partial.
+
+    A list that mixes codes and chars, or holds anything else, is a `type_error(character_code, X)`.
+    """
     items, tail = list_items(t)
     if type(tail) is Var: return None
     if tail is not NIL: raise type_error('list', t)
-    out = []
+    out, mode = [], None
     for x in items:
         x = deref(x)
         if type(x) is Var: return None
-        if kind == 'chars':
-            if type(x) is not Atom or len(x.name) != 1: raise type_error('character', x)
-            out.append(x.name)
-        else:
-            if type(x) is not int: raise type_error('integer', x)
-            try: out.append(chr(x))
-            except (ValueError, OverflowError): raise PlogicError('representation_error', f'invalid character code {x}', Struct('representation_error', (Atom('character_code'),)))
+        m = 'chars' if type(x) is Atom and len(x.name) == 1 else 'codes' if type(x) is int else None
+        if m is None or (mode and m != mode): raise type_error('character_code', x)
+        mode = m
+        out.append(x.name if m == 'chars' else _code_char(x))
     return ''.join(out)
+
+
+def text_in(t):
+    "Text of an atom, number, or code or char list (SWI's text input); errors as SWI-Prolog raises them."
+    t = deref(t)
+    if type(t) is Var: raise inst_error()
+    if type(t) is Struct and t.name == '.' and len(t.args) == 2:
+        s = _text_list(t)
+        if s is None: raise inst_error()
+        return s
+    return text_of(t)
 
 
 def _atom_to_list(kind):
@@ -279,6 +354,8 @@ def _atom_to_list(kind):
         t = deref(a[0])
         if type(t) is not Var:
             s = text_of(t)
+            tail = list_items(a[1])[1]
+            if type(tail) is not Var and tail is not NIL: raise type_error('list', deref(a[1]))
             return m.unify(a[1], mklist([Atom(c) for c in s] if kind == 'chars' else [ord(c) for c in s]))
         s = _text_list(a[1], kind)
         if s is None: raise inst_error()
@@ -292,19 +369,19 @@ DET[('atom_codes', 2)] = _atom_to_list('codes')
 
 @det('atom_length', 2)
 def _atom_length(m, a):
+    s = text_in(a[0])
     n = deref(a[1])
     if type(n) not in (Var, int): raise type_error('integer', n)
-    return m.unify(n, len(text_of(a[0])))
+    return m.unify(n, len(s))
 
 
 @det('atom_number', 2)
 def _atom_number(m, a):
-    t = deref(a[0])
+    t, n = deref(a[0]), deref(a[1])
+    if type(t) is not Atom and type(n) in (int, float): return m.unify(t, Atom(text_of(n)))  # atom_number(12, 12) fails, as SWI
     if type(t) is Var:
-        n = deref(a[1])
         if type(n) is Var: raise inst_error()
-        if type(n) not in (int, float): raise type_error('number', n)
-        return m.unify(t, Atom(text_of(n)))
+        raise type_error('number', n)
     if type(t) is not Atom: raise type_error('atom', t)
     v = parse_number(t.name)
     return v is not None and m.unify(a[1], v)
@@ -318,7 +395,7 @@ def _number_codes(m, a):
         return m.unify(a[1], mklist([ord(c) for c in text_of(t)]))
     s = _text_list(a[1], 'codes')
     if s is None: raise inst_error()
-    v = parse_number(s)
+    v = parse_number(s, leading_layout=True)
     if v is None: raise PlogicError('syntax_error', f'illegal number `{s}`', Struct('syntax_error', (Atom('illegal_number'),)))
     return m.unify(t, v)
 
@@ -326,19 +403,37 @@ def _number_codes(m, a):
 @det('char_code', 2)
 def _char_code(m, a):
     c = deref(a[0])
+    n = deref(a[1])
+    if type(n) is not Var and type(n) is not int: raise type_error('integer', n)
+    if type(n) is int: _code_char(n)
     if type(c) is Atom:
         if len(c.name) != 1: raise type_error('character', c)
-        return m.unify(a[1], ord(c.name))
+        return m.unify(n, ord(c.name))
     if type(c) is not Var: raise type_error('character', c)
-    n = deref(a[1])
     if type(n) is Var: raise inst_error()
-    if type(n) is not int: raise type_error('integer', n)
-    return m.unify(c, Atom(chr(n)))
+    return m.unify(c, Atom(_code_char(n)))
 
 
-@det('atom_concat', 3)
-def _atom_concat(m, a):
-    x, y, z = deref(a[0]), deref(a[1]), deref(a[2])
+@nondet('atom_concat', 3)
+def _atom_concat(m, a, state):
+    "All modes: with only the third argument bound it enumerates the splits, shortest prefix first."
+    if state is None:
+        x, y, z = deref(a[0]), deref(a[1]), deref(a[2])
+        for t in (x, y, z):
+            if type(t) is Struct: raise type_error('atomic', t)
+        if type(z) is Var or type(x) is not Var or type(y) is not Var: return _atom_concat_det(m, x, y, z), None
+        state = (text_of(z), 0)
+    s, i = state
+    while i <= len(s):  # a split can fail to unify, e.g. atom_concat(X, X, abab)
+        mark = len(m.trail)
+        if m.unify(a[0], Atom(s[:i])) and m.unify(a[1], Atom(s[i:])):
+            return True, ((s, i + 1) if i < len(s) else None)
+        m.trail.undo(mark)
+        i += 1
+    return False, None
+
+
+def _atom_concat_det(m, x, y, z):
     if type(x) is not Var and type(y) is not Var: return m.unify(z, Atom(text_of(x) + text_of(y)))
     if type(z) is Var:
         raise inst_error('atom_concat/3: give the first two arguments, or the third and one other')
@@ -349,7 +444,6 @@ def _atom_concat(m, a):
     if type(y) is not Var:
         q = text_of(y)
         return s.endswith(q) and m.unify(x, Atom(s[:len(s) - len(q)]))
-    raise inst_error('atom_concat/3 with only the third argument bound (nondeterministic mode) is not supported yet')
 
 
 # ---------- Numbers, ranges, lists ----------
@@ -382,10 +476,10 @@ def _between(m, a, state):
 def _succ(m, a):
     x, y = _int_or_var(a[0]), _int_or_var(a[1])
     if type(x) is int:
-        if x < 0: raise type_error('not_less_than_zero', x)
+        if x < 0: raise domain_error('not_less_than_zero', x)
         return m.unify(y, x + 1)
     if type(y) is Var: raise inst_error()
-    if y < 0: raise type_error('not_less_than_zero', y)
+    if y < 0: raise domain_error('not_less_than_zero', y)
     return y > 0 and m.unify(x, y - 1)
 
 

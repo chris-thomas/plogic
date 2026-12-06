@@ -116,7 +116,7 @@ def _retract(m, a, state):
     if state is None:
         head, body = split_clause(a[0])
         p = _modifiable(eng, _key(head), False)
-        if p is None: return False, None
+        if p is None: return False, None  # ISO: retract on an unknown predicate fails
         state = (_key(head), p.clauses, len(p.clauses), 0)
     key, clauses, n, i = state
     head, body = split_clause(a[0])

@@ -1,14 +1,15 @@
 """Check conformance expectations against SWI-Prolog (reference only, not part of the package)."""
 import tomllib, subprocess, tempfile, sys, re, pathlib, json
+from difftest import _strip_context
 
 PL_DRIVER = r'''
 :- initialization(main, main).
-norm(T, S) :- copy_term(T, T2), numbervars(T2, 0, _, [singletons(false)]),
+norm(T, S) :- copy_term(T, T2), term_variables(T2, Vs), maplist(=('$VAR'('_')), Vs),  % variables print as `_`, as plogic's
     with_output_to(string(S0), write_term(T2, [quoted(true), numbervars(true), ignore_ops(false), spacing(standard)])),
     S = S0.
-main :- read_term(user_input, Q, [variable_names(Vs0)]),
+main :- read_term(user_input, Max-Q, [variable_names(Vs0)]),  % Max: the case's max_solutions, or inf
     include([N=_]>>(\+ sub_atom(N, 0, 1, _, '_')), Vs0, Vs),
-    catch(( forall(call(Q), ( maplist([N=V, N-S]>>(var(V) -> S = unbound ; norm(V, S)), Vs, Ps), print_sol(Ps) )), writeln('END ok') ),
+    catch(( forall(limit(Max, call(Q)), ( maplist([N=V, N-S]>>(var(V) -> S = unbound ; norm(V, S)), Vs, Ps), print_sol(Ps) )), writeln('END ok') ),
           E, ( E = error(F, _) -> functor(F, Cat, _), format("END error ~w ~q~n", [Cat, F]) ; format("END error uncaught_exception ~q~n", [E]) )).
 :- set_prolog_flag(double_quotes, codes).
 print_sol(Ps) :- format("SOL"), forall(member(N-S, Ps), format("\t~w=~w", [N, S])), nl.
@@ -24,10 +25,10 @@ def run(case, mode):
     (d / "drv.pl").write_text(PL_DRIVER)
     # plogic reads "..." as code lists (ISO double_quotes=codes); SWI's default is strings
     r = subprocess.run(["swipl", "-q", "-g", "set_prolog_flag(double_quotes, codes)", "-g", f"consult('{d}/prog.pl')", str(d / "drv.pl")],
-                       input=case["query"] + " .\n", capture_output=True, text=True, timeout=60)
+                       input=f"{case.get('options', {}).get('max_solutions', 'inf')}-(" + case["query"] + "\n) .\n", capture_output=True, text=True, timeout=60)
     return r.stdout, r.stderr
 
-def parse(out, ignore):
+def parse(out, ignore, strip=False):
     sols, status, cat = [], None, None
     for line in out.splitlines():
         if line.startswith("SOL"):
@@ -35,7 +36,7 @@ def parse(out, ignore):
             for kv in line.split("\t")[1:]:
                 k, v = kv.split("=", 1)
                 if v == "unbound" or k in ignore: continue
-                d[k] = re.sub(r"\b[A-Z]\d*\b|(?<![\w'])_\w*", "_", v) if ("_" in v or re.search(r"\b[A-Z]\b", v)) and not v.startswith("'") else v
+                d[k] = _strip_context(v) if strip else v
             sols.append(d)
         elif line.startswith("END"):
             parts = line.split()
@@ -50,10 +51,10 @@ for f in sys.argv[1:]:
         for mode in case["modes"]:
             if mode == "datalog" and exp["status"] == "error" and exp["category"] != "syntax_error": continue
             out, err = run(case, mode)
-            if exp.get("category") == "syntax_error":
+            if exp.get("category") == "syntax_error" and "line" in exp:  # a syntax error in the program text
                 ok = "Syntax error" in err and f":{exp['line']}:" in err
                 print(("OK  " if ok else "BAD ") + case["name"], mode, "" if ok else err[:300]); bad += not ok; continue
-            status, cat, sols = parse(out, set(case.get("ignore_vars", [])))
+            status, cat, sols = parse(out, set(case.get("ignore_vars", [])), case.get("strip_context", False))
             want = exp.get("solutions", [])
             same = (sols == want) if case.get("order", "exact") == "exact" else (
                 sorted(map(json.dumps, sols)) == sorted(map(json.dumps, want)))
