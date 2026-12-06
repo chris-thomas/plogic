@@ -26,4 +26,4 @@ def test_case(case, mode):
         if k in exp: assert (r.error or {}).get(k) == exp[k], r.to_dict()
 
 
-def test_all_cases_collected(): assert len({c['name'] for c, _ in CASES}) == 48
+def test_all_cases_collected(): assert len({c['name'] for c, _ in CASES}) == 90

@@ -286,3 +286,336 @@ v(0).
 query = 'v(X), Y is 10 // X'
 order = "exact"
 expect = { status = "error", category = "evaluation_error", solutions = [ { X = "1", Y = "10" } ] }
+
+# ---------- Dynamic database (0.2) ----------
+
+[[case]]
+name = "pl_assertz_memo_fib"
+modes = ["prolog"]
+program = '''
+:- dynamic memo/2.
+fib(N, F) :- memo(N, F), !.
+fib(N, F) :- N < 2, !, F = N.
+fib(N, F) :- N1 is N - 1, N2 is N - 2, fib(N1, F1), fib(N2, F2), F is F1 + F2, assertz(memo(N, F)).
+'''
+query = 'fib(200, F)'
+expect = { status = "ok", solutions = [ { F = "280571172992510140037611932413038677189525" } ] }
+
+[[case]]
+name = "pl_assert_order"
+modes = ["prolog"]
+program = ''
+query = 'assertz(p(1)), assertz(p(2)), asserta(p(0)), assert(p(3)), findall(X, p(X), L)'
+expect = { status = "ok", solutions = [ { L = "[0,1,2,3]" } ] }
+
+[[case]]
+name = "pl_logical_update_view"
+modes = ["prolog"]
+program = ''
+query = 'assertz(c(1)), findall(X, (c(X), Y is X + 1, assertz(c(Y))), L), findall(Z, c(Z), M)'
+expect = { status = "ok", solutions = [ { L = "[1]", M = "[1,2]" } ] }
+
+[[case]]
+name = "pl_retract_one"
+modes = ["prolog"]
+program = '''
+:- dynamic f/1.
+f(1). f(2). f(3).
+'''
+query = 'retract(f(2)), findall(X, f(X), L)'
+expect = { status = "ok", solutions = [ { L = "[1,3]" } ] }
+
+[[case]]
+name = "pl_retract_backtracks"
+modes = ["prolog"]
+program = '''
+:- dynamic f/1.
+f(1). f(2). f(3).
+'''
+query = 'findall(X, retract(f(X)), L), findall(Y, f(Y), M)'
+expect = { status = "ok", solutions = [ { L = "[1,2,3]", M = "[]" } ] }
+
+[[case]]
+name = "pl_retract_rule"
+modes = ["prolog"]
+program = '''
+:- dynamic r/1.
+r(X) :- X > 1.
+'''
+query = 'retract((r(5) :- B)), findall(Y, r(Y), L)'
+expect = { status = "ok", solutions = [ { B = "5>1", L = "[]" } ] }
+
+[[case]]
+name = "pl_retractall"
+modes = ["prolog"]
+program = '''
+:- dynamic f/2.
+f(a, 1). f(b, 2). f(a, 3).
+'''
+query = 'retractall(f(a, _)), findall(K-V, f(K, V), L)'
+expect = { status = "ok", solutions = [ { L = "[b-2]" } ] }
+
+[[case]]
+name = "pl_retractall_creates_dynamic"
+modes = ["prolog"]
+program = ''
+query = 'retractall(g(_)), \+ g(_)'
+expect = { status = "ok", solutions = [ {} ] }
+
+[[case]]
+name = "pl_dynamic_declared_empty"
+modes = ["prolog"]
+program = ':- dynamic h/1, k/2.'
+query = 'h(X) ; k(X, _)'
+expect = { status = "ok", solutions = [] }
+
+[[case]]
+name = "pl_clause"
+modes = ["prolog"]
+program = '''
+t(1).
+t(X) :- X > 5, X < 9.
+'''
+query = 'clause(t(A), B)'
+order = "exact"
+expect = { status = "ok", solutions = [ { A = "1", B = "true" }, { B = "_>5,_<9" } ] }
+
+[[case]]
+name = "pl_assert_static_is_permission_error"
+modes = ["prolog"]
+program = 's(1).'
+query = 'assertz(s(2))'
+expect = { status = "error", category = "permission_error" }
+
+[[case]]
+name = "pl_assert_builtin_is_permission_error"
+modes = ["prolog"]
+program = ''
+query = 'assertz(atom(x))'
+expect = { status = "error", category = "permission_error" }
+
+[[case]]
+name = "pl_assert_var_is_instantiation_error"
+modes = ["prolog"]
+program = ''
+query = 'assertz(_)'
+expect = { status = "error", category = "instantiation_error" }
+
+[[case]]
+name = "pl_retract_static_is_permission_error"
+modes = ["prolog"]
+program = 's(1).'
+query = 'retract(s(1))'
+expect = { status = "error", category = "permission_error" }
+
+[[case]]
+name = "pl_retract_during_iteration"
+modes = ["prolog"]
+program = '''
+:- dynamic r/1.
+r(1). r(2). r(3).
+'''
+query = 'findall(X, (r(X), (X =:= 1 -> retract(r(3)) ; true)), L), findall(Y, r(Y), M)'
+expect = { status = "ok", solutions = [ { L = "[1,2,3]", M = "[1,2]" } ] }
+
+[[case]]
+name = "pl_asserta_during_iteration"
+modes = ["prolog"]
+program = ''
+query = 'assertz(q(1)), findall(X, (q(X), asserta(q(0))), L), findall(Y, q(Y), M)'
+expect = { status = "ok", solutions = [ { L = "[1]", M = "[0,1]" } ] }
+
+[[case]]
+name = "pl_dynamic_index_with_variable_heads"
+modes = ["prolog"]
+program = ''
+query = 'assertz(m(1, a)), assertz(m(2, c)), assertz(m(_, b)), findall(Y, m(1, Y), L1), findall(Y, m(3, Y), L3), findall(X-Y, m(X, Y), All)'
+expect = { status = "ok", solutions = [ { L1 = "[a,b]", L3 = "[b]", All = "[1-a,2-c,_-b]" } ] }
+
+[[case]]
+name = "pl_assert_copies_term"
+modes = ["prolog"]
+program = ''
+query = 'X = f(Y), assertz(s(X)), Y = 1, s(Z)'
+expect = { status = "ok", solutions = [ { X = "f(1)", Y = "1", Z = "f(_)" } ] }
+
+[[case]]
+name = "pl_abolish"
+modes = ["prolog"]
+program = ''
+query = 'assertz(w(1)), abolish(w/1), catch(w(_), error(existence_error(procedure, PI), _), true)'
+expect = { status = "ok", solutions = [ { PI = "w/1" } ] }
+
+# ---------- catch/3 and throw/1 (0.2) ----------
+
+[[case]]
+name = "pl_catch_ball"
+modes = ["prolog"]
+program = ''
+query = 'catch(throw(f(1)), f(X), true)'
+expect = { status = "ok", solutions = [ { X = "1" } ] }
+
+[[case]]
+name = "pl_catch_recovery_runs"
+modes = ["prolog"]
+program = ''
+query = 'catch(throw(v(3)), v(N), M is N * 2)'
+expect = { status = "ok", solutions = [ { N = "3", M = "6" } ] }
+
+[[case]]
+name = "pl_catch_undoes_bindings"
+modes = ["prolog"]
+program = ''
+query = 'X = 1, catch((Y = 2, throw(e)), e, true)'
+expect = { status = "ok", solutions = [ { X = "1" } ] }
+
+[[case]]
+name = "pl_catch_type_error_term"
+modes = ["prolog"]
+program = ''
+query = 'catch(X is foo + 1, error(type_error(T, C), _), true)'
+expect = { status = "ok", solutions = [ { T = "evaluable", C = "foo/0" } ] }
+
+[[case]]
+name = "pl_catch_evaluation_error_term"
+modes = ["prolog"]
+program = ''
+query = 'catch(X is 1 // 0, error(E, _), true)'
+expect = { status = "ok", solutions = [ { E = "evaluation_error(zero_divisor)" } ] }
+
+[[case]]
+name = "pl_catch_instantiation_error_term"
+modes = ["prolog"]
+program = ''
+query = 'catch(X is Y + 1, error(E, _), true)'
+expect = { status = "ok", solutions = [ { E = "instantiation_error" } ] }
+
+[[case]]
+name = "pl_catch_existence_error_term"
+modes = ["prolog"]
+program = ''
+query = 'catch(no_such_pred(1), error(existence_error(procedure, PI), _), true)'
+expect = { status = "ok", solutions = [ { PI = "no_such_pred/1" } ] }
+
+[[case]]
+name = "pl_catch_permission_error_term"
+modes = ["prolog"]
+program = 's(1).'
+query = 'catch(assertz(s(2)), error(E, _), true)'
+expect = { status = "ok", solutions = [ { E = "permission_error(modify,static_procedure,s/1)" } ] }
+
+[[case]]
+name = "pl_catch_nested_rethrow"
+modes = ["prolog"]
+program = ''
+query = 'catch(catch(throw(a), b, true), a, R = outer)'
+expect = { status = "ok", solutions = [ { R = "outer" } ] }
+
+[[case]]
+name = "pl_catch_error_in_recovery_goes_outward"
+modes = ["prolog"]
+program = ''
+query = 'catch(catch(throw(a), a, throw(b)), b, R = ok)'
+expect = { status = "ok", solutions = [ { R = "ok" } ] }
+
+[[case]]
+name = "pl_catch_goal_backtracks"
+modes = ["prolog"]
+program = ''
+query = 'findall(X, catch(member(X, [1, 2, 3]), _, true), L)'
+expect = { status = "ok", solutions = [ { L = "[1,2,3]" } ] }
+
+[[case]]
+name = "pl_catch_is_opaque_to_cut"
+modes = ["prolog"]
+program = ''
+query = 'findall(X-Y, (member(Y, [a, b]), catch((member(X, [1, 2]), !), _, true)), L)'
+expect = { status = "ok", solutions = [ { L = "[1-a,1-b]" } ] }
+
+[[case]]
+name = "pl_catch_inactive_after_exit"
+modes = ["prolog"]
+program = ''
+query = 'catch(member(X, [1, 2]), _, true), throw(late(X))'
+expect = { status = "error", category = "uncaught_exception" }
+
+[[case]]
+name = "pl_catch_reactivated_on_backtracking"
+modes = ["prolog"]
+program = ''
+query = 'catch((member(X, [1, 2]), X > 1, throw(two)), two, R = caught)'
+expect = { status = "ok", solutions = [ { R = "caught" } ] }
+
+[[case]]
+name = "pl_throw_uncaught"
+modes = ["prolog"]
+program = ''
+query = 'catch(throw(a), b, true)'
+expect = { status = "error", category = "uncaught_exception" }
+
+[[case]]
+name = "pl_throw_error_term_uncaught"
+modes = ["prolog"]
+program = ''
+query = 'throw(error(type_error(integer, x), context(foo/1, _)))'
+expect = { status = "error", category = "type_error" }
+
+[[case]]
+name = "pl_throw_unbound"
+modes = ["prolog"]
+program = ''
+query = 'catch(throw(_), error(E, _), true)'
+expect = { status = "ok", solutions = [ { E = "instantiation_error" } ] }
+
+[[case]]
+name = "pl_catch_deep_recursion"
+modes = ["prolog"]
+program = '''
+count(N, N) :- !.
+count(I, N) :- catch(true, _, true), I1 is I + 1, count(I1, N).
+'''
+query = 'count(0, 100000)'
+expect = { status = "ok", solutions = [ {} ] }
+
+# ---------- Double-quoted text is a code list (0.2) ----------
+
+[[case]]
+name = "pl_string_codes"
+modes = ["prolog"]
+program = ''
+query = 'X = "abc", Y = ""'
+expect = { status = "ok", solutions = [ { X = "[97,98,99]", Y = "[]" } ] }
+
+[[case]]
+name = "pl_string_escapes"
+modes = ["prolog"]
+program = ''
+query = '''X = "a\nb", Y = "say ""hi"""'''
+expect = { status = "ok", solutions = [ { X = "[97,10,98]", Y = "[115,97,121,32,34,104,105,34]" } ] }
+
+[[case]]
+name = "pl_backquoted_codes"
+modes = ["prolog"]
+program = ''
+query = 'X = `ab`'
+expect = { status = "ok", solutions = [ { X = "[97,98]" } ] }
+
+[[case]]
+name = "pl_string_parse_numbers"
+modes = ["prolog"]
+program = '''
+digits([D|T], [D|Ds], R) :- D >= 0'0, D =< 0'9, !, digits(T, Ds, R).
+digits(T, [], T).
+numbers([], []).
+numbers([C|T], Ns) :- (C >= 0'0, C =< 0'9) -> digits([C|T], Ds, R), number_codes(N, Ds), Ns = [N|Ns1], numbers(R, Ns1) ; numbers(T, Ns).
+total(S, Sum) :- numbers(S, Ns), sum_list(Ns, Sum).
+'''
+query = 'total("12 apples, 30 pears\n7 figs", S)'
+expect = { status = "ok", solutions = [ { S = "49" } ] }
+
+[[case]]
+name = "pl_string_atom_codes"
+modes = ["prolog"]
+program = ''
+query = 'atom_codes(A, "hi"), append("ab", "cd", L), atom_codes(B, L)'
+expect = { status = "ok", solutions = [ { A = "hi", L = "[97,98,99,100]", B = "abcd" } ] }

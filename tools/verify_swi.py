@@ -9,7 +9,8 @@ norm(T, S) :- copy_term(T, T2), numbervars(T2, 0, _, [singletons(false)]),
 main :- read_term(user_input, Q, [variable_names(Vs0)]),
     include([N=_]>>(\+ sub_atom(N, 0, 1, _, '_')), Vs0, Vs),
     catch(( forall(call(Q), ( maplist([N=V, N-S]>>(var(V) -> S = unbound ; norm(V, S)), Vs, Ps), print_sol(Ps) )), writeln('END ok') ),
-          E, ( E = error(F, _), functor(F, Cat, _), format("END error ~w ~q~n", [Cat, F]) )).
+          E, ( E = error(F, _) -> functor(F, Cat, _), format("END error ~w ~q~n", [Cat, F]) ; format("END error uncaught_exception ~q~n", [E]) )).
+:- set_prolog_flag(double_quotes, codes).
 print_sol(Ps) :- format("SOL"), forall(member(N-S, Ps), format("\t~w=~w", [N, S])), nl.
 '''
 
@@ -21,7 +22,8 @@ def run(case, mode):
     d = pathlib.Path(tempfile.mkdtemp())
     (d / "prog.pl").write_text(prog)
     (d / "drv.pl").write_text(PL_DRIVER)
-    r = subprocess.run(["swipl", "-q", "-g", f"consult('{d}/prog.pl')", str(d / "drv.pl")],
+    # plogic reads "..." as code lists (ISO double_quotes=codes); SWI's default is strings
+    r = subprocess.run(["swipl", "-q", "-g", "set_prolog_flag(double_quotes, codes)", "-g", f"consult('{d}/prog.pl')", str(d / "drv.pl")],
                        input=case["query"] + " .\n", capture_output=True, text=True, timeout=60)
     return r.stdout, r.stderr
 
@@ -33,7 +35,7 @@ def parse(out, ignore):
             for kv in line.split("\t")[1:]:
                 k, v = kv.split("=", 1)
                 if v == "unbound" or k in ignore: continue
-                d[k] = re.sub(r"\b[A-Z]\d*\b|_\w*", "_", v) if ("_" in v or re.search(r"\b[A-Z]\b", v)) and not v.startswith("'") else v
+                d[k] = re.sub(r"\b[A-Z]\d*\b|(?<![\w'])_\w*", "_", v) if ("_" in v or re.search(r"\b[A-Z]\b", v)) and not v.startswith("'") else v
             sols.append(d)
         elif line.startswith("END"):
             parts = line.split()

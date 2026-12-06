@@ -33,7 +33,8 @@ def inst_error(msg='argument is not sufficiently instantiated'):
 def type_error(kind, culprit):
     from .writer import fmt
     c = fmt(culprit) if not isinstance(culprit, str) else culprit
-    return PlogicError('type_error', f'expected {kind}, found `{c}`', expected=kind, culprit=c)
+    formal = None if isinstance(culprit, str) else Struct('type_error', (Atom(kind), culprit))
+    return PlogicError('type_error', f'expected {kind}, found `{c}`', formal, expected=kind, culprit=c)
 
 
 def eval_error(what): return PlogicError('evaluation_error', f'arithmetic: {what}', culprit=what)
@@ -208,7 +209,8 @@ for _n, _op in [('==', lambda c: c == 0), ('\\==', lambda c: c != 0), ('@<', lam
 def _compare(m, a):
     o = deref(a[0])
     if type(o) is not Var and not (type(o) is Atom and o.name in ('<', '=', '>')):
-        raise type_error('atom', o) if type(o) is not Atom else PlogicError('domain_error', f'expected order (<, = or >), found `{o.name}`')
+        raise type_error('atom', o) if type(o) is not Atom else PlogicError('domain_error', f'expected order (<, = or >), found `{o.name}`',
+                                                                            Struct('domain_error', (Atom('order'), o)))
     c = compare(a[1], a[2])
     return m.unify(o, Atom('<' if c < 0 else '>' if c > 0 else '='))
 
@@ -268,7 +270,7 @@ def _text_list(t, kind):
         else:
             if type(x) is not int: raise type_error('integer', x)
             try: out.append(chr(x))
-            except (ValueError, OverflowError): raise PlogicError('representation_error', f'invalid character code {x}')
+            except (ValueError, OverflowError): raise PlogicError('representation_error', f'invalid character code {x}', Struct('representation_error', (Atom('character_code'),)))
     return ''.join(out)
 
 
@@ -317,7 +319,7 @@ def _number_codes(m, a):
     s = _text_list(a[1], 'codes')
     if s is None: raise inst_error()
     v = parse_number(s)
-    if v is None: raise PlogicError('syntax_error', f'illegal number `{s}`')
+    if v is None: raise PlogicError('syntax_error', f'illegal number `{s}`', Struct('syntax_error', (Atom('illegal_number'),)))
     return m.unify(t, v)
 
 
@@ -347,7 +349,7 @@ def _atom_concat(m, a):
     if type(y) is not Var:
         q = text_of(y)
         return s.endswith(q) and m.unify(x, Atom(s[:len(s) - len(q)]))
-    raise inst_error('atom_concat/3 with only the third argument bound (nondeterministic mode) is not supported in v0.1')
+    raise inst_error('atom_concat/3 with only the third argument bound (nondeterministic mode) is not supported yet')
 
 
 # ---------- Numbers, ranges, lists ----------

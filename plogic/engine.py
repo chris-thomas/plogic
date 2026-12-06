@@ -14,8 +14,10 @@ from .store import unify
 from .reader import read_program, read_term
 from .writer import fmt
 from .errors import PlogicError, LimitExceeded
-from .solver import compile_clause, Machine, CONTROL
+from .solver import compile_clause, Machine, CONTROL, Pred
 from .builtins import DET, NONDET
+from . import database
+from .database import declare_dynamic
 
 __all__ = ['Engine', 'Result', 'check', 'QueryError', 'to_python', 'from_python']
 
@@ -57,7 +59,7 @@ def _library():
         db = {}
         for c in read_program(files('plogic').joinpath('library.pl').read_text()):
             sc = compile_clause(c.term, c.line, c.text)
-            db.setdefault(_key(sc.head), []).append(sc)
+            db.setdefault(_key(sc.head), Pred()).add(sc)
         _LIBRARY = db
     return _LIBRARY
 
@@ -141,21 +143,38 @@ class Engine:
             return Result('error', error=e.to_dict())
         return Result('ok')
 
+    def _directive(self, d, c):
+        "Run a supported directive: `dynamic`, `discontiguous`, or `set_prolog_flag(double_quotes, codes)`."
+        d = deref(d)
+        name, n = (d.name, len(d.args)) if type(d) is Struct else (getattr(d, 'name', None), 0)
+        if name == 'dynamic' and n == 1: return declare_dynamic(self, d.args[0], c.line)
+        if name == 'discontiguous' and n == 1: return
+        if name == 'set_prolog_flag' and n == 2 and fmt(d.args[0]) == 'double_quotes' and fmt(d.args[1]) == 'codes': return
+        raise PlogicError('unsupported_construct', f'line {c.line}: `{c.text}` is a directive plogic does not run; supported '
+                          'directives are `dynamic`, `discontiguous` and `set_prolog_flag(double_quotes, codes)`', line=c.line)
+
     def _add_prolog(self, clauses):
-        new = {}
-        for c in clauses:
-            t = deref(c.term)
-            if type(t) is Struct and t.name in (':-', '?-') and len(t.args) == 1:
-                raise PlogicError('unsupported_construct', f'line {c.line}: directives (`:- ...`) are not supported in v0.1', line=c.line)
-            try: sc = compile_clause(t, c.line, c.text)
-            except PlogicError as e:
-                e.info.setdefault('line', c.line); raise
-            key = _key(sc.head)
-            if key in CONTROL or key in DET or key in NONDET or key in self.pyfns:
-                raise PlogicError('permission_error', f'line {c.line}: cannot redefine built-in predicate {key[0]}/{key[1]}',
-                                  line=c.line, predicate=f'{key[0]}/{key[1]}')
-            new.setdefault(key, []).append(sc)
-        for k, cs in new.items(): self.db[k] = self.db.get(k, []) + cs
+        new, dyn = {}, []
+        saved = dict(self.db)
+        try:
+            for c in clauses:
+                t = deref(c.term)
+                if type(t) is Struct and t.name in (':-', '?-') and len(t.args) == 1:
+                    self._directive(t.args[0], c); continue
+                try: sc = compile_clause(t, c.line, c.text)
+                except PlogicError as e:
+                    e.info.setdefault('line', c.line); raise
+                key = _key(sc.head)
+                if key in CONTROL or key in DET or key in NONDET or key in self.pyfns:
+                    raise PlogicError('permission_error', f'line {c.line}: cannot redefine built-in predicate {key[0]}/{key[1]}',
+                                      line=c.line, predicate=f'{key[0]}/{key[1]}')
+                new.setdefault(key, []).append(sc)
+        except PlogicError:
+            self.db.clear(); self.db.update(saved)  # consult is atomic: drop `dynamic` declarations too
+            raise
+        for k, cs in new.items():
+            old = self.db.get(k)
+            self.db[k] = Pred((old.clauses if old else []) + cs, old.dynamic if old else False)
 
     def register(self, name, arity, fn):
         """Register Python function `fn` as predicate `name/arity` (Prolog mode).
@@ -163,7 +182,7 @@ class Engine:
         `fn` gets the arguments as Python values and returns True/False, or yields
         tuples of values to unify with the arguments (one per solution).
         """
-        if self.mode != 'prolog': raise ValueError('Python predicates are only supported in Prolog mode in v0.1')
+        if self.mode != 'prolog': raise ValueError('Python predicates are only supported in Prolog mode')
         key = (name, arity)
         if key in CONTROL or key in DET or key in NONDET: raise ValueError(f'{name}/{arity} is a builtin')
         self.pyfns[key] = _python_pred(name, arity, fn)

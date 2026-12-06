@@ -8,21 +8,25 @@ The continuation is an immutable linked list of frames
 - `level` is the call-nesting level, which traces report.
 
 Choicepoints save a frame pointer and the trail height. `if-then-else`, `\\+`,
-`call/N` and `findall/3` reduce to stack heights and markers, so they need no
-sub-solver.
+`call/N`, `findall/3` and `catch/3` reduce to stack heights and markers, so they
+need no sub-solver.
+
+A predicate's clauses live in a `Pred`, which only ever grows in place (`assertz`).
+A call snapshots the clause count, so clauses added later are not seen by it: the
+ISO logical update view. `asserta` and `retract` build a new `Pred` instead.
 """
 from .terms import Atom, Var, Struct, Arg, NIL, TRUE, mklist, deref, indicator, copy_term, term_map
 from .store import Trail, unify
-from .errors import PlogicError, LimitExceeded
+from .errors import PlogicError, LimitExceeded, Thrown, error_term
 from .builtins import DET, NONDET
 from .writer import fmt
 
-__all__ = ['PStruct', 'StoredClause', 'compile_clause', 'Machine', 'CONTROL']
+__all__ = ['PStruct', 'StoredClause', 'Pred', 'compile_clause', 'instantiate', 'unify_head', 'clause_body', 'Machine', 'CONTROL']
 
-CLAUSES, GOALS, REDO, FINDALL, TRACEFAIL = range(5)
+CLAUSES, GOALS, REDO, FINDALL, TRACEFAIL, CATCH = range(6)
 CONTROL = {(',', 2), (';', 2), ('->', 2), ('\\+', 1), ('!', 0), ('true', 0), ('fail', 0), ('false', 0),
-           ('findall', 3)} | {('call', n) for n in range(1, 9)}
-_FAIL, _CUT, _COLLECT, _EXIT = Atom('fail'), '$cut', '$collect', '$exit'
+           ('findall', 3), ('catch', 3), ('throw', 1)} | {('call', n) for n in range(1, 9)}
+_FAIL, _CUT, _COLLECT, _EXIT, _CATCHEXIT = Atom('fail'), '$cut', '$collect', '$exit', '$catchexit'
 
 
 class PStruct(Struct):
@@ -34,6 +38,40 @@ class StoredClause:
     __slots__ = ('head', 'body', 'nvars', 'key', 'line', 'text')
     def __init__(self, head, body, nvars, key, line, text):
         self.head, self.body, self.nvars, self.key, self.line, self.text = head, body, nvars, key, line, text
+
+
+class Pred:
+    """The clauses of one predicate, with a hash index on the first argument.
+
+    `idx` maps a first-argument key to the positions of the clauses with that key.
+    It is used only while no clause has a variable first argument (`nvar == 0`).
+    """
+    __slots__ = ('clauses', 'idx', 'nvar', 'dynamic')
+
+    def __init__(self, clauses=(), dynamic=False):
+        self.clauses, self.idx, self.nvar, self.dynamic = [], {}, 0, dynamic
+        for c in clauses: self.add(c)
+
+    def add(self, c):
+        k = c.key
+        if k is None: self.nvar += 1
+        else: self.idx.setdefault((type(k), k), []).append(len(self.clauses))
+        self.clauses.append(c)
+
+    def without(self, c):
+        "A new `Pred` without clause `c` (running calls keep their snapshot of this one)."
+        return Pred([x for x in self.clauses if x is not c], self.dynamic)
+
+
+def clause_body(c, vs):
+    "The body of stored clause `c` as a term (`true` for a fact)."
+    if not c.body: return TRUE
+    t = instantiate(c.body[-1], vs)
+    for g in reversed(c.body[:-1]): t = Struct(',', (instantiate(g, vs), t))
+    return t
+
+
+_NOPOS = ()
 
 
 def _arg_key(t):
@@ -164,27 +202,42 @@ class Machine:
         if c is None: c = self.eng.library.get((name, n))
         return c
 
-    def try_clauses(self, goal, clauses, i, nxt, level):
-        "Resolve `goal` against `clauses[i:]`; return the body frame, or None if none match."
+    def call_pred(self, goal, pred, nxt, level):
+        "Resolve `goal` against a snapshot of `pred`, using the first-argument index when it applies."
+        seq = None
+        if pred.nvar == 0 and type(goal) is Struct:
+            key = _arg_key(goal.args[0])
+            if key is not None: seq = pred.idx.get((type(key), key), _NOPOS)
+        return self.try_clauses(goal, pred.clauses, seq, 0, len(pred.clauses), nxt, level)
+
+    def try_clauses(self, goal, clauses, seq, i, n, nxt, level):
+        """Resolve `goal` against the first `n` clauses, from candidate `i`; return the body frame, or None.
+
+        With `seq` (index positions) the candidates are `clauses[seq[i]]`; otherwise `clauses[i]`,
+        filtered by first-argument key.
+        """
         args = goal.args if type(goal) is Struct else ()
-        key = _arg_key(args[0]) if args else None
-        n = len(clauses)
-        def cand(j):
-            if key is None:
-                return j if j < n else None
-            while j < n:
-                k = clauses[j].key
-                if k is None or k == key and type(k) is type(key): return j
-                j += 1
-            return None
+        if seq is None:
+            key = _arg_key(args[0]) if args else None
+            def cand(j):
+                if key is None:
+                    return j if j < n else None
+                while j < n:
+                    k = clauses[j].key
+                    if k is None or k == key and type(k) is type(key): return j
+                    j += 1
+                return None
+        else:
+            ns = len(seq)
+            def cand(j): return j if j < ns and seq[j] < n else None
         i = cand(i)
         trail, cps = self.trail, self.cps
         while i is not None:
             j = cand(i + 1)
             h = len(cps)
-            if j is not None: cps.append((CLAUSES, len(trail), goal, clauses, j, nxt, level))
+            if j is not None: cps.append((CLAUSES, len(trail), goal, clauses, seq, j, n, nxt, level))
             mark = len(trail)
-            c = clauses[i]
+            c = clauses[i] if seq is None else clauses[seq[i]]
             vs = [None] * c.nvars
             head = c.head
             ok = True
@@ -214,9 +267,9 @@ class Machine:
                 self.steps += 1
                 if self.steps > self.max_steps: self.limit('step_limit')
             if kind == CLAUSES:
-                _, _, goal, clauses, j, nxt, level = cp
+                _, _, goal, clauses, seq, j, n, nxt, level = cp
                 if self.trace is not None: self.event('redo', goal, level)
-                f = self.try_clauses(goal, clauses, j, nxt, level)
+                f = self.try_clauses(goal, clauses, seq, j, n, nxt, level)
                 if f is not None: return f
             elif kind == REDO:
                 _, _, fn, goal, state, nxt, level = cp
@@ -228,6 +281,7 @@ class Machine:
                 if self.unify(out, mklist(results)): return nxt if nxt is not None else _SUCCESS
             elif kind == TRACEFAIL:
                 self.event('fail', cp[2], cp[3])
+            # CATCH: nothing to resume; the catch frame is simply gone
         return None
 
     def call_nondet(self, fn, goal, state, nxt, level):
@@ -249,7 +303,39 @@ class Machine:
         raise LimitExceeded(cat, f'depth limit exceeded ({self.max_depth} pending goals); possibly infinite or left recursion')
 
     def run(self):
+        "Yield once per solution. Errors caught by an active `catch/3` resume at its recovery goal."
         frame = (self.goal, 0, None, 1, 1)
+        while True:
+            try:
+                yield from self._run(frame)
+                return
+            except LimitExceeded: raise
+            except PlogicError as e:
+                frame = self.recover(e)
+                if frame is None: raise
+
+    def recover(self, e):
+        """Find the innermost active `catch/3` whose catcher unifies with the ball for `e`.
+
+        Returns the frame of its recovery goal, or None (then `e` is the query's error).
+        A catch is active while its goal runs: on exit its flag is bound (undone on backtracking).
+        """
+        cps, trail = self.cps, self.trail
+        ball = None
+        for i in range(len(cps) - 1, -1, -1):
+            cp = cps[i]
+            if cp[0] != CATCH or type(deref(cp[7])) is not Var: continue
+            if ball is None: ball = copy_term(error_term(e))  # copy before undoing bindings
+            del cps[i:]
+            trail.undo(cp[1])
+            mark = len(trail)
+            if self.unify(cp[2], ball):
+                if self.trace is not None: self.event('exception', ball, cp[6])
+                return (cp[3], len(cps), cp[4], cp[5], cp[6])
+            trail.undo(mark)
+        return None
+
+    def _run(self, frame):
         cps, trail = self.cps, self.trail
         tracing = self.trace is not None
         while True:
@@ -273,6 +359,10 @@ class Machine:
                     continue
                 elif op == _EXIT:
                     self.event('exit', goal[1], goal[2])
+                elif op == _CATCHEXIT:
+                    h, flag = goal[1], goal[2]
+                    if len(cps) == h + 1 and cps[h][0] == CATCH and cps[h][7] is flag: del cps[h:]  # deterministic exit
+                    else: trail.bind(flag, TRUE)  # goal left choicepoints: deactivate until backtracked into
                 frame = nxt if nxt is not None else _SUCCESS
                 continue
             self.steps += 1
@@ -283,7 +373,8 @@ class Machine:
             if tg is Atom: name, n, args = goal.name, 0, ()
             elif tg is Struct: name, n, args = goal.name, len(goal.args), goal.args
             elif tg is Var: raise PlogicError('instantiation_error', 'goal is an unbound variable')
-            else: raise PlogicError('type_error', f'goal `{fmt(goal)}` is not callable', expected='callable', culprit=fmt(goal))
+            else: raise PlogicError('type_error', f'goal `{fmt(goal)}` is not callable', Struct('type_error', (Atom('callable'), goal)),
+                                    expected='callable', culprit=fmt(goal))
             succ = nxt if nxt is not None else _SUCCESS
             # ---- control constructs ----
             if n == 2 and name == ',':
@@ -323,7 +414,9 @@ class Machine:
                     if type(g) is Atom: g = Struct(g.name, args[1:])
                     elif type(g) is Struct: g = Struct(g.name, g.args + args[1:])
                 if type(g) is Var: raise PlogicError('instantiation_error', 'call/N: goal is an unbound variable')
-                if type(g) not in (Atom, Struct): raise PlogicError('type_error', f'call/N: `{fmt(g)}` is not callable', expected='callable', culprit=fmt(g))
+                if type(g) not in (Atom, Struct):
+                    raise PlogicError('type_error', f'call/N: `{fmt(g)}` is not callable', Struct('type_error', (Atom('callable'), g)),
+                                      expected='callable', culprit=fmt(g))
                 frame = (g, len(cps), nxt, depth, level)
                 continue
             if n == 3 and name == 'findall':
@@ -332,14 +425,24 @@ class Machine:
                 cps.append((FINDALL, len(trail), results, args[2], nxt))
                 frame = (args[1], h + 1, ((_COLLECT, results, args[0]), 0, None, depth + 1, level), depth + 1, level)
                 continue
+            if n == 3 and name == 'catch':
+                h = len(cps)
+                flag = Var()
+                cps.append((CATCH, len(trail), args[1], args[2], nxt, depth, level, flag))
+                frame = (args[0], h + 1, ((_CATCHEXIT, h, flag), 0, nxt, depth + 1, level), depth + 1, level)
+                continue
+            if n == 1 and name == 'throw':
+                ball = deref(args[0])
+                if type(ball) is Var: raise PlogicError('instantiation_error', 'throw/1: the ball is an unbound variable', predicate='throw/1')
+                raise Thrown(copy_term(ball))
             key = (name, n)
             # ---- user predicates ----
-            clauses = self.lookup(name, n)
-            if clauses is not None:
+            pred = self.lookup(name, n)
+            if pred is not None:
                 if tracing:
                     self.event('call', goal, level)
                     cps.append((TRACEFAIL, len(trail), goal, level))
-                frame = self.try_clauses(goal, clauses, 0, nxt, level)
+                frame = self.call_pred(goal, pred, nxt, level)
                 continue
             # ---- builtins ----
             fn = DET.get(key)

@@ -28,7 +28,10 @@ OPS_INFIX = {
     '**': (200, 'xfx'), '^': (200, 'xfy'),
 }
 OPS_PREFIX = {':-': (1200, 'fx'), '?-': (1200, 'fx'), '\\+': (900, 'fy'), '-': (200, 'fy'),
-              '+': (200, 'fy'), '\\': (200, 'fy')}
+              '+': (200, 'fy'), '\\': (200, 'fy'),
+              # declaration operators, as in SWI-Prolog
+              'dynamic': (1150, 'fx'), 'discontiguous': (1150, 'fx'), 'initialization': (1150, 'fx'),
+              'multifile': (1150, 'fx'), 'table': (1150, 'fx')}
 
 SYMBOL_CHARS = set('#$&*+-./:<=>?@^~\\')
 ALNUM = set('abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_')
@@ -237,8 +240,7 @@ class Parser:
         k = t.kind
         if k == 'num': return t.val, 0
         if k == 'var': return self.var(t.val), 0
-        if k == 'str':
-            self.err('double-quoted and back-quoted text are not supported (use a quoted atom)', t)
+        if k == 'str': return mklist([ord(ch) for ch in t.val]), 0  # ISO double_quotes=codes (SWI back_quotes=codes)
         if k == 'punct':
             if t.val == '(':
                 x = self.parse(1200)[0]; self.expect(')')

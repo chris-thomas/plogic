@@ -34,7 +34,7 @@ def test_comments_and_lines():
 
 
 @pytest.mark.parametrize('src,line', [('p(a).\nq(b).\nr(c d).\n', 3), ('p(a).\np(b', 2), ('p :- .\n', 1),
-                                      ("p('abc).\n", 1), ('p("str").', 1)])
+                                      ("p('abc).\n", 1), ('p("str).', 1)])
 def test_syntax_error_lines(src, line):
     with pytest.raises(PlogicError) as e: read_program(src)
     assert e.value.category == 'syntax_error' and e.value.info['line'] == line
@@ -43,7 +43,7 @@ def test_syntax_error_lines(src, line):
 @pytest.mark.parametrize('src,clause,msg', [
     ('p(a).\nq(b).\nr(c d).\n', 'r(c d).', "line 3: `r(c d).` has a syntax error at `d` (column 5): expected `,` or `)`"),
     ('p(a).\n% note\np(\'abc).\nq(b).\n', "p('abc).", "line 3: `p('abc).` has a syntax error (column 3): quoted atom is not closed"),
-    ('ok.\np :-\n  q(X,\n    "s").', 'p :- q(X, "s").', 'line 4: `p :- q(X, "s").` has a syntax error at `"s"` (column 5)'),
+    ('ok.\np :-\n  q(X,\n    s t).', 'p :- q(X, s t).', 'line 4: `p :- q(X, s t).` has a syntax error at `t` (column 7): expected `,` or `)`'),
     ('p(a) q(b).', 'p(a) q(b).', 'line 1: `p(a) q(b).` has a syntax error at `q` (column 6): operator expected'),
     ('p(b', 'p(b', 'line 1: `p(b` has a syntax error at the end of the input (column 4)'),
 ])

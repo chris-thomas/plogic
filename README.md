@@ -54,11 +54,15 @@ Error messages name the clause, so a model can learn from them:
 | `syntax_error` | parse failure, quoting the clause (with `line`, `col` and `clause`) |
 | `existence_error` | unknown predicate (with `predicate`, e.g. `foo/1`) |
 | `instantiation_error`, `type_error`, `evaluation_error` | ISO runtime errors, e.g. `X is Y + 1`, `X is foo + 1`, `X is 1 // 0` |
+| `permission_error` | redefining a builtin, or `assert`/`retract` on a consulted (static) predicate; the message says to declare it `:- dynamic` |
+| `uncaught_exception` | `throw/1` with a ball no `catch/3` matched (with `ball`). An uncaught `error(Formal, _)` ball takes the category of `Formal` instead |
 | `unsupported_construct` | Datalog mode: compound terms, lists, cut, `is`, `;`, `->`, `findall`, ... Common Prolog habits (`not/1`, `@<`, `setof`, `length`, `once`, `forall`, negated conjunctions, ...) also get a hint saying what to write instead |
 | `unsafe_rule` | Datalog mode: a head, negated or compared variable not bound by a positive literal |
 | `unstratified_negation` | Datalog mode: negation through recursion |
 | `python_error` | a registered Python predicate raised |
 | `step_limit`, `depth_limit` | budget exceeded (`status = "limit"`) |
+
+Inside a query, `catch/3` sees runtime errors as ISO terms, such as `error(type_error(evaluable, foo/0), _)`. Budgets can't be caught, so a model's `catch(Goal, _, true)` can't hide a runaway loop.
 
 **Datalog mode** (`mode="datalog"`) evaluates bottom up, so left recursion and cyclic graphs terminate. It keeps the first derivation of every fact, so a reward can check each step of a model's reasoning, not just the answer:
 
@@ -119,7 +123,40 @@ The line magic shows solutions as a DataFrame if pandas is installed, and as an 
 
 ## Advent of Code
 
-Parse the input in Python, then pass facts in or call Python from Prolog:
+Double-quoted text is a list of character codes (ISO `double_quotes=codes`), so Prolog can parse the puzzle input itself, and `assertz` memoises:
+
+```python
+import json
+from plogic import Engine
+
+eng = Engine()
+eng.consult(r'''
+:- dynamic memo/2.
+
+% numbers(+Codes, -Ns): the integers in a code list, skipping everything else
+numbers([], []).
+numbers([C|Cs], [N|Ns]) :- digit(C), !, digits(Cs, Ds, Rest), number_codes(N, [C|Ds]), numbers(Rest, Ns).
+numbers([_|Cs], Ns) :- numbers(Cs, Ns).
+digits([C|Cs], [C|Ds], Rest) :- digit(C), !, digits(Cs, Ds, Rest).
+digits(Cs, [], Cs).
+digit(C) :- C >= 0'0, C =< 0'9.
+
+% ways(+N, +Steps, -W): ways to climb N stairs taking any of Steps at a time (memoised)
+ways(0, _, 1) :- !.
+ways(N, _, 0) :- N < 0, !.
+ways(N, _, W) :- memo(N, W), !.
+ways(N, Steps, W) :- findall(X, (member(S, Steps), M is N - S, ways(M, Steps, X)), Xs),
+    sum_list(Xs, W), assertz(memo(N, W)).
+
+solve(Text, W) :- numbers(Text, Ns), append(Steps, [H], Ns), ways(H, Steps, W).
+''')
+text = "steps: 1, 3, 5\nheight: 100\n"         # e.g. open('input.txt').read()
+eng.check(f'solve({json.dumps(text)}, W)').solutions   # [{'W': '20285172757012753619'}]
+```
+
+`json.dumps` turns a Python string into a valid double-quoted Prolog string. Memo facts are indexed on their first argument, so lookups stay fast with hundreds of thousands of them. Asserted clauses last for the life of the `Engine`; `check()` starts a fresh one each time.
+
+You can also parse the input in Python, then pass facts in or call Python from Prolog:
 
 ```python
 from plogic import Engine
@@ -135,9 +172,12 @@ eng.check('digits(1203, Ds), sum_list(Ds, S)').solutions   # [{'Ds': '[1,2,0,3]'
 
 A Python predicate receives atoms as `str`, numbers as numbers, proper lists as `list` and unbound variables as `Var`. It returns `True` or `False`, or yields tuples to unify with its arguments, one per solution.
 
-## What's supported (v0.1)
+## What's supported (v0.2)
 
-- **Control:** `,` `;` `->` `\+` `!` `call/1..8` `true` `fail` `false`. Cut is local to its clause, and opaque in `\+`, `call/N` and `findall/3`.
+- **Control:** `,` `;` `->` `\+` `!` `call/1..8` `true` `fail` `false` `catch/3` `throw/1`. Cut is local to its clause, and opaque in `\+`, `call/N`, `findall/3` and `catch/3`.
+- **Dynamic database:** `assertz/1` `asserta/1` `assert/1` `retract/1` `retractall/1` `clause/2` `abolish/1`, with the ISO logical update view: a running call doesn't see clauses added or removed after it started. Predicates created by `assert*` or `retractall`, or declared with `:- dynamic f/1.`, are dynamic. Consulted predicates are static, as in SWI-Prolog.
+- **Text:** `"abc"` and `` `abc` `` read as code lists (`[97,98,99]`), as in ISO and SWI-Prolog with `double_quotes=codes`.
+- **Directives:** `:- dynamic`, `:- discontiguous` and `:- set_prolog_flag(double_quotes, codes)`. Other directives are rejected, not run.
 - **Terms and arithmetic:**
   - Comparison: `=` `\=` `==` `\==` `@<` `@>` `@=<` `@>=` `compare/3`.
   - Arithmetic: `is` `=:=` `=\=` `<` `>` `=<` `>=`, with `+ - * / // mod rem ^ ** abs min max sign gcd msb truncate float integer`. Integers are unbounded, and `//`, `mod` and `rem` follow SWI's rounding and sign rules.
@@ -145,7 +185,7 @@ A Python predicate receives atoms as `str`, numbers as numbers, proper lists as 
 - **Atoms:** `atom_chars` `atom_codes` `atom_length` `atom_number` `number_codes` `char_code` `atom_concat/3`.
 - **All-solutions and ranges:** `findall/3` `between/3` `succ/2` `length/2`.
 - **Lists:** `member` `memberchk` `append/3` `reverse` `nth0` `nth1` `last` `sum_list` `max_list` `min_list` `msort` `sort/2` `include` `exclude` `maplist/2..4` `foldl/4..6`.
-- **Not yet:** `assert`/`retract`, `catch`/`throw`, strings, modules, DCGs, `op/3` and I/O. See `PLAN.md`.
+- **Not yet:** DCGs (`-->` and `phrase/2,3`), SWI's string type, running directives such as `:- initialization(main)`, modules, `op/3` and I/O. See `PLAN.md`.
 
 ## Development
 
