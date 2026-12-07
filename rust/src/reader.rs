@@ -117,6 +117,9 @@ pub fn tokenize(src: &[char]) -> Res<Vec<Token>> {
     let n = src.len();
     let mut toks = Vec::new();
     let mut i = 0;
+    // line and column of `i`, kept up to date as `i` advances (`line_col` from the start each time
+    // would make tokenizing quadratic)
+    let (mut at, mut line, mut last_nl): (usize, usize, i64) = (0, 1, -1);
     loop {
         let mut layout = false;
         while i < n {
@@ -137,7 +140,14 @@ pub fn tokenize(src: &[char]) -> Res<Vec<Token>> {
                 break;
             }
         }
-        let (line, col) = line_col(src, i);
+        while at < i.min(n) {
+            if src[at] == '\n' {
+                line += 1;
+                last_nl = at as i64;
+            }
+            at += 1;
+        }
+        let col = (i.min(n) as i64 - last_nl) as usize;
         let tok = |kind, text: String, num, pos| Token { kind, text, num, line, col, layout, pos };
         if i >= n {
             toks.push(tok(Kind::Eof, String::new(), None, i));

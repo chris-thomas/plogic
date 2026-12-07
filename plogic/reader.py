@@ -59,7 +59,7 @@ def tokenize(src):
     `layout` is True when whitespace or a comment precedes the token: `f(` is a
     functor call, `f (` is not.
     """
-    toks, i, n, line, lstart = [], 0, len(src), 1, 0
+    toks, i, n, line, at, nl = [], 0, len(src), 1, 0, -1  # line of `at`, and the last newline before it; all advance with `i`
     def err(msg, at=None):
         p = i if at is None else at
         raise PlogicError('syntax_error', msg, line=src.count('\n', 0, p) + 1, col=p - src.rfind('\n', 0, p), pos=p)
@@ -77,8 +77,9 @@ def tokenize(src):
                 if j < 0: err('unterminated block comment')
                 i = j + 2; layout = True
             else: break
-        line = src.count('\n', 0, i) + 1
-        col = i - src.rfind('\n', 0, i)
+        k = src.count('\n', at, i)  # only the text since the last token, so tokenizing stays linear
+        if k: line, nl = line + k, src.rfind('\n', at, i)
+        at, col = i, i - nl
         if i >= n:
             toks.append(Token('eof', None, line, col, layout, i))
             return toks
