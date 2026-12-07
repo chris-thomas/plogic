@@ -44,7 +44,7 @@ def unify(a, b, trail):
         elif ta is Struct:
             if tb is not Struct or a.name != b.name or len(a.args) != len(b.args): return False
             stack.extend(zip(a.args, b.args))
-        elif ta is not tb or a != b: return False
+        elif ta is not tb or (a != b and not (ta is float and a != a and b != b)): return False  # NaN = NaN, as SWI
         elif ta is float and a == 0 and math.copysign(1.0, a) != math.copysign(1.0, b): return False  # -0.0 \= 0.0
     return True
 
@@ -68,6 +68,10 @@ def compare(a, b):
         if ra != rb: return -1 if ra < rb else 1
         if ra == 0: return -1 if a.id < b.id else 1
         if ra == 1:
+            an, bn = a != a, b != b  # NaN equals NaN and sorts before every other number, as in SWI-Prolog
+            if an or bn:
+                if an and bn: continue
+                return -1 if an else 1
             if a != b: return -1 if a < b else 1
             if type(a) is not type(b): return -1 if type(a) is float else 1
             if type(a) is float and a == 0:  # -0.0 @< 0.0, as in SWI-Prolog

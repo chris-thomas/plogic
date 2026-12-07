@@ -138,7 +138,7 @@ class _Compiler:
         if name == 'not' and n == 1 and type(deref(g.args[0])) in (Atom, Struct):
             self.unsupported(f'`not/1` in `{_fmt(g)}`', f'write negation as `\\+ {_fmt(g.args[0])}`')
         hint = habit_hint(name, n)
-        if hint and any(type(deref(a)) not in (Var, Atom, int) for a in g.args):
+        if hint and any(type(deref(a)) not in (Var, Atom, int) for a in (g.args if type(g) is Struct else ())):
             self.unsupported(f'the Prolog predicate `{name}/{n}`', hint)
         if name == '\\+' and n == 1:
             inner = deref(g.args[0])
@@ -457,8 +457,8 @@ class Datalog:
             bound = set()
             for l in body:
                 if l[0] == 'pos': bound |= _vars(l[2])
-                elif l[0] == 'cmp' and l[1] == '=': bound |= _vars((l[2], l[3]))
-                elif not (_vars(l[2]) if l[0] == 'neg' else _vars((l[2], l[3]))) <= bound:
+                elif l[0] == 'cmp' and l[1] == '=' and any(s[0] == 'c' or s[1] in bound for s in (l[2], l[3])): bound |= _vars((l[2], l[3]))
+                elif l[0] == 'cmp' and l[1] == '=' or not (_vars(l[2]) if l[0] == 'neg' else _vars((l[2], l[3]))) <= bound:
                     raise PlogicError('unsafe_rule', f'query `{c.text}`: a variable in a negation or comparison is not bound by a positive literal')
             slot_of = {v: c.slots[v] for v in names.values() if v in c.slots}
             seen, sols = set(), []

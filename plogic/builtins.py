@@ -109,6 +109,7 @@ def _pow_exact(a, b):
     if b == 0: return 1
     if type(a) is int and a == 1: return 1
     if type(a) is int and a == 0:
+        if b != b: return None  # 0 ^ NaN is undefined, as in SWI-Prolog
         if b > 0: return 0
         raise eval_error('zero_divisor')
     return None
@@ -144,19 +145,18 @@ def _msb(a):
 
 
 def _round(x):
-    if type(x) is int: return x
-    if math.isinf(x) or math.isnan(x): raise eval_error('undefined')
+    if type(x) is int or math.isinf(x) or math.isnan(x): return x  # SWI passes infinity and NaN through
     return int(math.floor(x + 0.5)) if x >= 0 else -int(math.floor(-x + 0.5))
 
 
 def _trunc(x):
-    if type(x) is int: return x
-    if math.isinf(x) or math.isnan(x): raise eval_error('undefined')
+    if type(x) is int or math.isinf(x) or math.isnan(x): return x
     return int(x)
 
 
 def _sign(x):
     if type(x) is int: return (x > 0) - (x < 0)
+    if x != x: return x
     return math.copysign(1.0, x) if x != 0 else 0.0
 
 
@@ -170,6 +170,8 @@ def _order(x):
 
 def _minmax(want_max):
     def f(a, b):
+        if a != a: return a  # NaN wins, as in SWI-Prolog
+        if b != b: return b
         ka, kb = _order(a), _order(b)
         if ka == kb: return a if type(a) is float else b  # equal mixed int/float: SWI returns the float
         return (a if ka > kb else b) if want_max else (a if ka < kb else b)
@@ -192,6 +194,9 @@ FUNCS = {
 }
 
 
+_CHECKED = {('+', 2), ('-', 2), ('*', 2), ('/', 2), ('^', 2), ('**', 2)}
+
+
 def eval_arith(t):
     """Evaluate an arithmetic expression, iteratively (deep left-nested sums are fine).
 
@@ -209,7 +214,12 @@ def eval_arith(t):
             args.reverse()
             fn = FUNCS.get(key)
             if fn is None: raise type_error('evaluable', f'{key[0]}/{n}')
-            vals.append(fn(*args))
+            try: r = fn(*args)
+            except OverflowError: raise eval_error('float_overflow')  # an int too big for a float meets a float
+            if type(r) is float and key in _CHECKED:  # SWI-Prolog's float_overflow=error, float_undefined=error
+                if r != r: raise eval_error('undefined')
+                if r in (math.inf, -math.inf): raise eval_error('float_overflow')
+            vals.append(r)
             continue
         x = deref(x)
         tx = type(x)

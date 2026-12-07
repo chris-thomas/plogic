@@ -15,6 +15,7 @@ A predicate's clauses live in a `Pred`, which only ever grows in place (`assertz
 A call snapshots the clause count, so clauses added later are not seen by it: the
 ISO logical update view. `asserta` and `retract` build a new `Pred` instead.
 """
+import math
 from .terms import Atom, Var, Struct, Arg, NIL, TRUE, mklist, deref, indicator, copy_term, term_map
 from .store import Trail, unify
 from .errors import PlogicError, LimitExceeded, Thrown, error_term
@@ -81,6 +82,7 @@ def _arg_key(t):
     tt = type(t)
     if tt is Var or tt is Arg: return None
     if tt is Struct or tt is PStruct: return (t.name, len(t.args))
+    if tt is float and t != t: return 'NaN'  # every NaN gets one key (NaN unifies with NaN)
     return t
 
 
@@ -172,7 +174,10 @@ def unify_head(p, t, vs, trail):
         elif tp is Struct:
             if not unify(p, t, trail): return False
         elif type(t) is Var: trail.bind(t, p)
-        elif type(t) is not tp or t != p: return False
+        elif type(t) is not tp: return False
+        elif t != p:
+            if not (tp is float and t != t and p != p): return False  # NaN = NaN, as in unify
+        elif tp is float and t == 0 and math.copysign(1.0, t) != math.copysign(1.0, p): return False  # -0.0 \= 0.0
     return True
 
 

@@ -90,3 +90,38 @@ def test_naive_reverse_speed():
 
 def test_determinism_same_json():
     assert check('p(1). p(2).', 'p(X)').to_json() == check('p(1). p(2).', 'p(X)').to_json()
+def test_float_overflow_and_undefined():
+    "As SWI-Prolog: float results of + - * / ^ ** that are infinite or NaN are evaluation errors; max, sign etc. pass them through."
+    def err(q): return check('', q).error['culprit']
+    assert err('X is 10**400 + 1.0') == 'float_overflow'
+    assert err('X is 1.0 - 10**400') == 'float_overflow'
+    assert err('X is 10**400 * 1.0') == 'float_overflow'
+    assert err('X is 1.0e308 * 10') == 'float_overflow'
+    assert err('X is 1.0Inf + 1') == 'float_overflow'
+    assert err('X is 1.0Inf - 1.0Inf') == 'undefined'
+    assert err('X is 1.5NaN * 2.0') == 'undefined'
+    assert err('X is 0 ^ 1.5NaN') == 'undefined'
+    assert err('X is 2 ** 1.0Inf') == 'float_overflow'
+    for q, x in [('X is max(1, 1.5NaN)', '1.5NaN'), ('X is min(1.5NaN, 1)', '1.5NaN'), ('X is sign(1.5NaN)', '1.5NaN'),
+                 ('X is truncate(1.0Inf)', '1.0Inf'), ('X is integer(1.5NaN)', '1.5NaN'), ('X is -(1.0Inf)', '-1.0Inf'),
+                 ('X is 1 ^ 1.5NaN', '1'), ('X is 1.5NaN ^ 0', '1'), ('X is 0.5 ** 1.0Inf', '0.0')]:
+        assert check('', q).solutions == [{'X': x}], q
+
+
+def test_nan_unifies_and_sorts_first():
+    "As SWI-Prolog: NaN = NaN, NaN == NaN, and NaN sorts before every other number (but X =:= X fails)."
+    for q in ['X = 1.5NaN, X = X', 'X = 1.5NaN, X == X', 'X = 1.5NaN, X = 1.5NaN', 'f(1.5NaN) == f(1.5NaN)', 'Y is -(1.5NaN), 1.5NaN == Y']:
+        assert check('', q).solutions, q
+    assert check('', 'X = 1.5NaN, X =:= X').solutions == []
+    assert check('', 'compare(O, 1.5NaN, 1.5NaN)').solutions == [{'O': '='}]
+    assert check('', 'compare(O, 1.5NaN, -1.0Inf), compare(P, 1, 1.5NaN)').solutions == [{'O': '<', 'P': '>'}]
+    assert check('', 'msort([1.0Inf, 1.5NaN, 3, -1.0Inf, 0.5], L)').solutions == [{'L': '[1.5NaN,-1.0Inf,0.5,3,1.0Inf]'}]
+    assert check('p(1.5NaN). p(1).', 'p(1.5NaN)').solutions == [{}]
+
+
+def test_clause_heads_unify_like_equals():
+    "Head unification agrees with =/2: -0.0 does not match 0.0, and NaN matches NaN."
+    assert check('p(0.0).', 'p(-0.0)').solutions == []
+    assert check('p(X) :- X = 0.0.', 'p(-0.0)').solutions == []
+    assert check('p(f(0.0)).', 'p(f(-0.0))').solutions == []
+    assert check('p(1.5NaN).', 'p(1.5NaN)').solutions == [{}]

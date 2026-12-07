@@ -125,3 +125,17 @@ def test_habit_names_are_still_usable_relations():
 
 def test_messages_keep_variable_names():
     assert '`f(X,_Y)`' in _msg('p(a).\nq(X) :- p(X), r(f(X, _Y)).')[1]
+
+
+def test_zero_arity_prolog_builtin_gets_its_hint():
+    r = check('p(a).\nq :- p(a), nl.', 'q', mode='datalog')
+    assert r.error['category'] == 'unsupported_construct' and 'side effects' in r.error['message'], r.error
+    r = check('p(a).', 'p(X), nl', mode='datalog')
+    assert r.error['category'] == 'unsupported_construct' and 'side effects' in r.error['message'], r.error
+
+
+def test_query_equality_needs_a_bound_side():
+    r = check('p.', 'p, Y = X', mode='datalog')
+    assert r.error['category'] == 'unsafe_rule', r.to_dict()
+    r = check('n(a).', 'n(X), Y = X', mode='datalog')
+    assert r.solutions == [{'X': 'a', 'Y': 'a'}], r.to_dict()

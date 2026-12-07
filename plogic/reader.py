@@ -163,14 +163,15 @@ def _quoted(src, i, err):
             if i + 1 >= n: err('unterminated quoted text', start)
             e = src[i + 1]
             if e == '\n': i += 2; continue
-            if e == 'x':
-                j = src.find('\\', i + 2)
-                try: out.append(chr(int(src[i + 2:j], 16))); i = j + 1; continue
-                except ValueError: err('bad \\x escape', i)
-            if e in '01234567':
-                j = src.find('\\', i + 1)
-                try: out.append(chr(int(src[i + 1:j], 8))); i = j + 1; continue
-                except ValueError: err('bad octal escape', i)
+            if e == 'x' or e in '01234567':  # \x41\ or \101\: digits up to a closing backslash
+                frm, base = (i + 2, 16) if e == 'x' else (i + 1, 8)
+                j = src.find('\\', frm)
+                ds = src[frm:j] if j >= 0 else ''
+                ok = ds and all(c in '0123456789abcdefABCDEF'[:base + (6 if base == 16 else 0)] for c in ds)
+                try:
+                    if not ok: raise ValueError
+                    out.append(chr(int(ds, base))); i = j + 1; continue
+                except (ValueError, OverflowError): err('bad \\x escape' if e == 'x' else 'bad octal escape', i)
             if e not in ESCAPES: err(f'unknown escape \\{e}', i)
             out.append(ESCAPES[e]); i += 2; continue
         if c == '\n' and q == "'": err('quoted atom is not closed on this line (close it with `\'`, or write `\\n` for a newline)', start)
