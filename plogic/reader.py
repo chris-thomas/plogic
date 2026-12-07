@@ -34,6 +34,12 @@ OPS_PREFIX = {':-': (1200, 'fx'), '?-': (1200, 'fx'), '\\+': (900, 'fy'), '-': (
               'multifile': (1150, 'fx'), 'table': (1150, 'fx')}
 
 SYMBOL_CHARS = set('#$&*+-./:<=>?@^~\\')
+
+
+def is_solo(c):
+    "A non-ASCII symbol or punctuation char (`☺`, `→`, `±`): as in SWI-Prolog, it is an atom on its own."
+    import unicodedata
+    return ord(c) > 127 and unicodedata.category(c)[0] in 'SP'
 ALNUM = set('abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_')
 DIGITS = set('0123456789')
 ESCAPES = {'n': '\n', 't': '\t', 'r': '\r', 'a': '\a', 'b': '\b', 'f': '\f', 'v': '\v', '0': '\0',
@@ -102,6 +108,9 @@ def tokenize(src):
             if src[start:i] == '.' and (i >= n or src[i] in ' \t\r\n%'):
                 add('end', '.')
             else: add('atom', src[start:i])
+        elif is_solo(c):
+            i += 1
+            add('atom', c)
         else: err(f'unexpected character {c!r}')
 
 

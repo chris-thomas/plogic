@@ -16,7 +16,7 @@ from .writer import fmt
 from .errors import PlogicError, LimitExceeded
 from .solver import compile_clause, Machine, CONTROL, Pred
 from .builtins import DET, NONDET
-from . import database
+from . import database, text  # registers their builtins
 from .database import declare_dynamic
 from .tabling import table_keys, tabled_name, wrapper_clause
 

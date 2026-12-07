@@ -6901,3 +6901,347 @@ query = 'r(X, f)'
 options = { max_solutions = 10000 }
 order = "set"
 expect = { status = "ok", solutions = [  ] }
+
+[[case]]
+name = "gen_text_100_0"
+modes = ["prolog"]
+program = ''
+query = 'string_length("-2", N)'
+options = { max_solutions = 20 }
+expect = { status = "ok", solutions = [ { N = "2" } ] }
+
+[[case]]
+name = "gen_text_100_1"
+modes = ["prolog"]
+program = 'toa(S, A) :- atom_codes(A, S).'
+query = 'split_string("12", "", " ", _P), maplist(toa, _P, L)'
+options = { max_solutions = 20 }
+expect = { status = "ok", solutions = [ { L = "['12']" } ] }
+
+[[case]]
+name = "gen_text_100_2"
+modes = ["prolog"]
+program = ''
+query = '''
+sub_atom('', B, L, A, l)
+'''
+options = { max_solutions = 20 }
+expect = { status = "ok", solutions = [  ] }
+
+[[case]]
+name = "gen_text_100_3"
+modes = ["prolog"]
+program = ''
+query = 'string_codes("-2", C)'
+options = { max_solutions = 20 }
+expect = { status = "ok", solutions = [ { C = "[45,50]" } ] }
+
+[[case]]
+name = "gen_text_100_4"
+modes = ["prolog"]
+program = ''
+query = 'format(codes(C), "~1D", [[ab]]), atom_codes(A, C)'
+options = { max_solutions = 20 }
+expect = { status = "error", category = "type_error", solutions = [  ] }
+
+[[case]]
+name = "gen_text_100_5"
+modes = ["prolog"]
+program = ''
+query = 'sub_atom(abc, B, 2, A, zz)'
+options = { max_solutions = 20 }
+expect = { status = "ok", solutions = [  ] }
+
+[[case]]
+name = "gen_text_100_6"
+modes = ["prolog"]
+program = ''
+query = 'format(chars(C), " ~D", [1180591620717411303424]), atom_chars(A, C)'
+options = { max_solutions = 20 }
+expect = { status = "ok", solutions = [ { C = "[' ','1',',','1','8','0',',','5','9','1',',','6','2','0',',','7','1','7',',','4','1','1',',','3','0','3',',','4','2','4']", A = "' 1,180,591,620,717,411,303,424'" } ] }
+
+[[case]]
+name = "gen_text_100_7"
+modes = ["prolog"]
+program = ''
+query = '''
+string_length(' 3.5 ', N)
+'''
+options = { max_solutions = 20 }
+expect = { status = "ok", solutions = [ { N = "5" } ] }
+
+[[case]]
+name = "gen_text_100_8"
+modes = ["prolog"]
+program = ''
+query = 'string_length(abc, N)'
+options = { max_solutions = 20 }
+expect = { status = "ok", solutions = [ { N = "3" } ] }
+
+[[case]]
+name = "gen_text_100_10"
+modes = ["prolog"]
+program = ''
+query = 'format(codes(C), "~16Rxab", []), atom_codes(A, C)'
+options = { max_solutions = 20 }
+expect = { status = "error", category = "format", solutions = [  ] }
+
+[[case]]
+name = "gen_text_100_11"
+modes = ["prolog"]
+program = ''
+query = 'format(chars(C), ":", []), atom_chars(A, C)'
+options = { max_solutions = 20 }
+expect = { status = "ok", solutions = [ { C = "[:]", A = ":" } ] }
+
+[[case]]
+name = "gen_text_100_12"
+modes = ["prolog"]
+program = 'toa(S, A) :- atom_codes(A, S).'
+query = '''
+split_string('xy2x      ', "", "", _P), maplist(toa, _P, L)
+'''
+options = { max_solutions = 20 }
+expect = { status = "ok", solutions = [ { L = "['xy2x      ']" } ] }
+
+[[case]]
+name = "gen_text_100_13"
+modes = ["prolog"]
+program = ''
+query = 'atom_string(A, "-2")'
+options = { max_solutions = 20 }
+expect = { status = "ok", solutions = [ { A = "'-2'" } ] }
+
+[[case]]
+name = "gen_text_100_14"
+modes = ["prolog"]
+program = ''
+query = 'format(codes(C), "~3e~16R", [-0.25,1+2]), atom_codes(A, C)'
+options = { max_solutions = 20 }
+expect = { status = "ok", solutions = [ { C = "[45,50,46,53,48,48,101,45,48,49,51]", A = "'-2.500e-013'" } ] }
+
+[[case]]
+name = "gen_text_100_15"
+modes = ["prolog"]
+program = ''
+query = 'format(atom(A), "~p~`-t~2f", [1-2,2])'
+options = { max_solutions = 20 }
+expect = { status = "ok", solutions = [ { A = "'1-22.00'" } ] }
+
+[[case]]
+name = "gen_text_100_16"
+modes = ["prolog"]
+program = ''
+query = '''
+format(chars(C), '~p~10|', [1-2,extra]), atom_chars(A, C)
+'''
+options = { max_solutions = 20 }
+expect = { status = "error", category = "format", solutions = [  ] }
+
+[[case]]
+name = "gen_text_100_17"
+modes = ["prolog"]
+program = 'toa(S, A) :- atom_codes(A, S).'
+query = '''
+split_string('x1y2212 ', "  ", "  ", _P), maplist(toa, _P, L)
+'''
+options = { max_solutions = 20 }
+expect = { status = "ok", solutions = [ { L = "[x1y2212]" } ] }
+
+[[case]]
+name = "gen_text_100_18"
+modes = ["prolog"]
+program = ''
+query = 'format(atom(A), "~n~t~a", [])'
+options = { max_solutions = 20 }
+expect = { status = "error", category = "format", solutions = [  ] }
+
+[[case]]
+name = "gen_text_100_19"
+modes = ["prolog"]
+program = ''
+query = 'sub_atom(hello, B, L, 3, zz)'
+options = { max_solutions = 20 }
+expect = { status = "ok", solutions = [  ] }
+
+[[case]]
+name = "gen_text_100_20"
+modes = ["prolog"]
+program = ''
+query = 'format(atom(A), "~n~t", [])'
+options = { max_solutions = 20 }
+expect = { status = "ok", solutions = [ { A = "'\\n'" } ] }
+
+[[case]]
+name = "gen_text_100_21"
+modes = ["prolog"]
+program = 'toa(S, A) :- atom_codes(A, S).'
+query = 'split_string(U, " ", "", _P), maplist(toa, _P, L)'
+options = { max_solutions = 20 }
+expect = { status = "error", category = "instantiation_error", solutions = [  ] }
+
+[[case]]
+name = "gen_text_100_22"
+modes = ["prolog"]
+program = ''
+query = 'sub_atom(abc, B, L, A, Sub)'
+options = { max_solutions = 20 }
+expect = { status = "ok", solutions = [ { B = "0", L = "0", A = "3", Sub = "''" }, { B = "0", L = "1", A = "2", Sub = "a" }, { B = "0", L = "2", A = "1", Sub = "ab" }, { B = "0", L = "3", A = "0", Sub = "abc" }, { B = "1", L = "0", A = "2", Sub = "''" }, { B = "1", L = "1", A = "1", Sub = "b" }, { B = "1", L = "2", A = "0", Sub = "bc" }, { B = "2", L = "0", A = "1", Sub = "''" }, { B = "2", L = "1", A = "0", Sub = "c" }, { B = "3", L = "0", A = "0", Sub = "''" } ] }
+
+[[case]]
+name = "gen_text_100_23"
+modes = ["prolog"]
+program = ''
+query = 'format(atom(A), "~t~6|~w~s~q", [12,hi,☺])'
+options = { max_solutions = 20 }
+expect = { status = "ok", solutions = [ { A = "'      12hi☺'" } ] }
+
+[[case]]
+name = "gen_text_100_24"
+modes = ["prolog"]
+program = ''
+query = 'number_string(N, "-2")'
+options = { max_solutions = 20 }
+expect = { status = "ok", solutions = [ { N = "-2" } ] }
+
+[[case]]
+name = "gen_text_100_25"
+modes = ["prolog"]
+program = 'toa(S, A) :- atom_codes(A, S).'
+query = '''
+split_string(' ', "", ", ", _P), maplist(toa, _P, L)
+'''
+options = { max_solutions = 20 }
+expect = { status = "ok", solutions = [ { L = "['']" } ] }
+
+[[case]]
+name = "gen_text_100_26"
+modes = ["prolog"]
+program = ''
+query = '''
+sub_atom('', 0, 2, A, ab)
+'''
+options = { max_solutions = 20 }
+expect = { status = "ok", solutions = [  ] }
+
+[[case]]
+name = "gen_text_100_27"
+modes = ["prolog"]
+program = ''
+query = 'string_codes("p q", C)'
+options = { max_solutions = 20 }
+expect = { status = "ok", solutions = [ { C = "[112,32,113]" } ] }
+
+[[case]]
+name = "gen_text_100_28"
+modes = ["prolog"]
+program = ''
+query = 'atomic_list_concat(L, ab, abab)'
+options = { max_solutions = 20 }
+expect = { status = "ok", solutions = [ { L = "['','','']" } ] }
+
+[[case]]
+name = "gen_text_100_29"
+modes = ["prolog"]
+program = ''
+query = 'sub_atom(abc, B, 1, A, Sub)'
+options = { max_solutions = 20 }
+expect = { status = "ok", solutions = [ { B = "0", A = "2", Sub = "a" }, { B = "1", A = "1", Sub = "b" }, { B = "2", A = "0", Sub = "c" } ] }
+
+[[case]]
+name = "gen_text_100_30"
+modes = ["prolog"]
+program = 'toa(S, A) :- atom_codes(A, S).'
+query = 'split_string(f(x), " ,", " ", _P), maplist(toa, _P, L)'
+options = { max_solutions = 20 }
+expect = { status = "error", category = "type_error", solutions = [  ] }
+
+[[case]]
+name = "gen_text_100_31"
+modes = ["prolog"]
+program = 'toa(S, A) :- atom_codes(A, S).'
+query = '''
+split_string('yy1z,', "", ",", _P), maplist(toa, _P, L)
+'''
+options = { max_solutions = 20 }
+expect = { status = "ok", solutions = [ { L = "[yy1z]" } ] }
+
+[[case]]
+name = "gen_text_100_32"
+modes = ["prolog"]
+program = ''
+query = '''
+format(chars(C), '~2d~p', [0]), atom_chars(A, C)
+'''
+options = { max_solutions = 20 }
+expect = { status = "error", category = "format", solutions = [  ] }
+
+[[case]]
+name = "gen_text_100_33"
+modes = ["prolog"]
+program = ''
+query = 'format(atom(A), ":~e~+~~", [1180591620717411303424])'
+options = { max_solutions = 20 }
+expect = { status = "ok", solutions = [ { A = "':1.180592e+21~'" } ] }
+
+[[case]]
+name = "gen_text_100_34"
+modes = ["prolog"]
+program = ''
+query = 'format(codes(C), "~~~~~2d~|~g", [1234567,0.125]), atom_codes(A, C)'
+options = { max_solutions = 20 }
+expect = { status = "ok", solutions = [ { C = "[126,126,49,50,51,52,53,46,54,55,48,46,49,50,53]", A = "'~~12345.670.125'" } ] }
+
+[[case]]
+name = "gen_text_100_35"
+modes = ["prolog"]
+program = ''
+query = 'format(codes(C), "~16R~c~i", [-1,65,1.5]), atom_codes(A, C)'
+options = { max_solutions = 20 }
+expect = { status = "ok", solutions = [ { C = "[45,49,65]", A = "'-1A'" } ] }
+
+[[case]]
+name = "gen_text_100_36"
+modes = ["prolog"]
+program = ''
+query = '''
+string_length(' x ', N)
+'''
+options = { max_solutions = 20 }
+expect = { status = "ok", solutions = [ { N = "3" } ] }
+
+[[case]]
+name = "gen_text_100_37"
+modes = ["prolog"]
+program = ''
+query = 'format(atom(A), "ab~f", [f(x)])'
+options = { max_solutions = 20 }
+expect = { status = "error", category = "type_error", solutions = [  ] }
+
+[[case]]
+name = "gen_text_100_38"
+modes = ["prolog"]
+program = ''
+query = '''
+atomic_list_concat(L, '', abab)
+'''
+options = { max_solutions = 20 }
+expect = { status = "error", category = "domain_error", solutions = [  ] }
+
+[[case]]
+name = "gen_text_100_39"
+modes = ["prolog"]
+program = 'toa(S, A) :- atom_codes(A, S).'
+query = 'split_string("2a22zyzbb", "b", " ", _P), maplist(toa, _P, L)'
+options = { max_solutions = 20 }
+expect = { status = "ok", solutions = [ { L = "['2a22zyz','','']" } ] }
+
+[[case]]
+name = "gen_text_100_40"
+modes = ["prolog"]
+program = ''
+query = '''
+format(chars(C), '~q~2c ', [1-2,65]), atom_chars(A, C)
+'''
+options = { max_solutions = 20 }
+expect = { status = "ok", solutions = [ { C = "['1',-,'2','A','A',' ']", A = "'1-2AA '" } ] }

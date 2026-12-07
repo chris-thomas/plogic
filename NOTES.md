@@ -15,6 +15,7 @@ Known differences from SWI-Prolog (checked against SWI-Prolog 11.0.1):
 - The writer brackets a few terms SWI-Prolog leaves bare. These come from SWI 7's dict syntax, where `tag{...}` is a dict, so SWI writes `-dynamic{}` and `\\+{}< x` without brackets. plogic writes `-(dynamic{})` and `(\\+{})< x`, which read back the same in both. `tools/difftest.py` reports these as `terms` mismatches (about 2 in 1,000).
 - Tabled predicates return their answers in the order plogic found them; SWI-Prolog returns them in its answer-trie order. `tools/difftest.py` compares tabled queries as sets.
 - Tables last for one query. SWI-Prolog keeps them until `abolish_all_tables/0` and, without incremental tabling, can return answers that are stale after `assertz` or `retract`.
+- There is no string type. `split_string/4`, `atom_string/2`, `number_string/2` (second argument unbound), `string_codes/2` and `format(string(S), ...)` give code lists where SWI-Prolog gives strings. `tools/difftest.py` compares them after `atom_codes/2`.
 - Errors that `catch/3` sees have the ISO formal term that SWI uses, but the context is `context(Name/Arity, Message)` with plogic's message, so compare only the formal term.
 
 `tools/verify_swi.py` checks the conformance expectations and `tools/compare_writer.py` checks the writer against a local `swipl`.

@@ -9,7 +9,7 @@ Unbound variables print as `_`.
 import math
 from decimal import Decimal
 from .terms import Atom, Var, Struct, deref, int_str
-from .reader import OPS_INFIX, OPS_PREFIX, SYMBOL_CHARS
+from .reader import OPS_INFIX, OPS_PREFIX, SYMBOL_CHARS, is_solo
 
 __all__ = ['fmt', 'fmt_atom', 'fmt_float']
 
@@ -22,7 +22,7 @@ def _plain(name):
     if not name: return False
     if name[0].islower() and name[0].isalpha():
         return all(c.isalnum() or c == '_' for c in name)
-    if name in SOLO: return True
+    if name in SOLO or len(name) == 1 and is_solo(name): return True
     return all(c in SYMBOL_CHARS for c in name) and not name.startswith('/*') and name != '.'
 
 
@@ -95,6 +95,10 @@ class _W:
         if tt is not Struct: return self.emit(repr(t))
         name, args = t.name, t.args
         if name == '.' and len(args) == 2: return self.lst(t)
+        if name == '$VAR' and len(args) == 1:  # numbervars, as SWI's write, print and writeq: '$VAR'(1) is B, '$VAR'(27) B1
+            x = deref(args[0])
+            if type(x) is int and x >= 0: return self.emit(chr(65 + x % 26) + (str(x // 26) if x >= 26 else ''))
+            if type(x) is Atom: return self.emit(x.name)
         if name == '{}' and len(args) == 1:
             self.emit('{'); self.write(args[0], 1200); self.emit('}')
             return

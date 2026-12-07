@@ -306,6 +306,72 @@ def gen_tabling(r):
     return 'prolog', '\n'.join(prog), q, []
 
 
+FMT_DIRECTIVES = [('~w', 'any'), ('~q', 'any'), ('~p', 'any'), ('~a', 'atom'), ('~d', 'int'), ('~2d', 'int'), ('~D', 'int'),
+                  ('~1D', 'int'), ('~e', 'num'), ('~3e', 'num'), ('~f', 'num'), ('~2f', 'num'), ('~0f', 'num'), ('~g', 'num'),
+                  ('~c', 'code'), ('~2c', 'code'), ('~8r', 'int'), ('~16R', 'int'), ('~r', 'int'), ('~s', 'text'), ('~i', 'any'),
+                  ('~*c', 'star'), ('~n', None), ('~~', None), ('~t', None), ('~`-t', None), ('~10|', None), ('~5+', None),
+                  ('~+', None), ('~|', None), ('~t~6|', None)]
+
+
+def gen_text(r):
+    "split_string/4, format/3, atomic_list_concat/2,3, sub_atom/5 and the string predicates (strings as code lists)."
+    g = Gen(r)
+    toa = 'toa(S, A) :- atom_codes(A, S).'  # SWI's results are strings, plogic's code lists: compare them as atoms
+    words = ['a', 'bc', '', ' x ', '1', '-2', 'p q', 'é']
+    def qs(x): return '"' + x.replace('\\', '\\\\').replace('"', '\\"') + '"'
+    def qa(x): return text(A(x))
+    k = r.randrange(9)
+    if k <= 2:  # format/3
+        parts, args = [], []
+        for _ in range(r.randint(1, 5)):
+            if r.random() < 0.3: parts.append(r.choice(['x', ' ', ':', 'ab', '|'])); continue
+            d, kind = r.choice(FMT_DIRECTIVES)
+            parts.append(d)
+            if kind is None: continue
+            good = r.random() < 0.85
+            pools = {'any': [A('a'), A('B c'), 12, -1.5, S('f', A('x'), mklist([1])), A('☺'), S('-', 1, 2)],  # no []: see NOTES.md
+                     'atom': [A('ab'), A(''), A('it\'s')], 'int': [0, 7, -42, 1234567, 2**70, S('+', 1, 2)],
+                     'num': [1.5, -0.25, 2, 1.0e10, 0.125, 2**70, S('/', 1, 3)], 'code': [65, 0x263A, 32],
+                     'text': [mklist([104, 105]), A('hi'), mklist([A('o'), A('k')])], 'star': [3]}
+            bad = [A('a'), 1.5, -1, S('f', A('x')), mklist([A('ab')])]
+            if kind == 'star': args += [r.choice([0, 2, 3]), 0x78]
+            else: args.append(r.choice(pools[kind]) if good else r.choice(bad))
+        if r.random() < 0.08: args.append(A('extra'))
+        if r.random() < 0.08 and args: args.pop()
+        f = ''.join(parts)
+        a = text(mklist(args)) if r.random() < 0.9 or len(args) != 1 else text(args[0])
+        sink = r.choice(['atom(A)', 'atom(A)', 'codes(C), atom_codes(A, C)', 'chars(C), atom_chars(A, C)'])
+        q = f'format({sink.split(",")[0]}, {qs(f) if r.random() < 0.8 else qa(f)}, {a})' + (', ' + sink.split(', ', 1)[1] if ',' in sink else '')
+        return 'prolog', '', q, []
+    if k <= 4:  # split_string/4
+        alpha = r.choice([',', ' ', '/', ', ', 'ab'])
+        src = ''.join(r.choice(alpha + 'xyz12 ') for _ in range(r.randint(0, 10)))
+        sep = ''.join(r.sample(alpha + ' ', r.randint(0, 2)))
+        pad = ''.join(r.sample(alpha + ' ', r.randint(0, 2)))
+        conv = r.choice([qs, qa]) if r.random() < 0.9 else (lambda x: text(r.choice([S('f', A('x')), g.var('U')])))
+        return 'prolog', toa, f'split_string({conv(src)}, {qs(sep)}, {qs(pad)}, _P), maplist(toa, _P, L)', []
+    if k == 5:  # atomic_list_concat
+        items = [r.choice([A(w) for w in words] + [1, -2, 2.5]) for _ in range(r.randint(0, 4))]
+        sep = r.choice(['', ',', '-', ', ', 'ab'])
+        m = r.randrange(4)
+        if m == 0: q = f'atomic_list_concat({text(mklist(items))}, L)'
+        elif m == 1: q = f'atomic_list_concat({text(mklist(items))}, {qa(sep)}, L)'
+        elif m == 2: q = f'atomic_list_concat(L, {qa(sep)}, {qa(r.choice(["a,b,,c", "x-y", "", "abab", "1, 2"]))})'
+        else: q = f'atomic_list_concat([a, X, c], {qa(sep)}, L)'
+        return 'prolog', '', q, []
+    if k == 6:  # sub_atom/5
+        atom = r.choice(['abc', 'abab', '', 'hello'])
+        args = [r.choice([str(r.randint(0, 4)), v]) if r.random() < 0.4 else v for v in ['B', 'L', 'A']]
+        sub = r.choice(['Sub', 'Sub', qa('ab'), qa('l'), qa(''), qa('zz')])
+        return 'prolog', '', f'sub_atom({qa(atom)}, {", ".join(args)}, {sub})', []
+    # string predicates
+    w = r.choice(words + ['12', ' 3.5 ', '0x1F', '1e3', 'abc'])
+    q = r.choice([f'number_string(N, {qs(w)})', f'atom_string(A, {qs(w)})', f'atom_string({qa(w)}, _S), atom_codes(A, _S)',
+                  f'string_codes({qs(w)}, C)', f'string_chars({qs(w)}, C)', f'string_length({qs(w)}, N)',
+                  f'number_string({r.choice(["12", "-3.5", "2.0e10"])}, _S), atom_codes(A, _S)', f'string_length({qa(w)}, N)'])
+    return 'prolog', '', q, []
+
+
 def gen_dynamic(r):
     g = Gen(r)
     vals = [A('a'), A('b'), 1, 2, S('f', A('a'))]
@@ -465,7 +531,7 @@ def gen_recursion(r):
 
 GENERATORS = {'unify': gen_unify, 'arith': gen_arith, 'control': gen_control, 'lists': gen_lists,
               'datalog': gen_datalog, 'dynamic': gen_dynamic, 'catch': gen_catch, 'strings': gen_strings,
-              'terms': gen_terms, 'atoms': gen_atoms, 'order': gen_order, 'recursion': gen_recursion, 'tabling': gen_tabling}
+              'terms': gen_terms, 'atoms': gen_atoms, 'order': gen_order, 'recursion': gen_recursion, 'tabling': gen_tabling, 'text': gen_text}
 SET_KINDS = {'tabling'}  # Prolog kinds whose answers come back in an implementation-defined order (SWI's answer tries)
 
 

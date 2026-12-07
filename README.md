@@ -183,10 +183,11 @@ A Python predicate receives atoms as `str`, numbers as numbers, proper lists as 
   - Comparison: `=` `\=` `==` `\==` `@<` `@>` `@=<` `@>=` `compare/3`.
   - Arithmetic: `is` `=:=` `=\=` `<` `>` `=<` `>=`, with `+ - * / // mod rem ^ ** abs min max sign gcd msb truncate float integer`. Integers are unbounded, and `//`, `mod` and `rem` follow SWI's rounding and sign rules.
   - Type checks: `var` `nonvar` `atom` `number` `integer` `float` `atomic` `compound` `is_list` `ground`.
-- **Atoms:** `atom_chars` `atom_codes` `atom_length` `atom_number` `number_codes` `char_code` `atom_concat/3`.
+- **Atoms:** `atom_chars` `atom_codes` `atom_length` `atom_number` `number_codes` `char_code` `atom_concat/3` (all modes) `sub_atom/5` `atomic_list_concat/2,3` (including split mode: `atomic_list_concat(L, ',', 'a,b')`).
+- **Parsing and building text:** `split_string/4`, `format/3` and `number_string/2` `atom_string/2` `string_codes/2` `string_chars/2` `string_length/2`. plogic has no string type: where SWI-Prolog returns a string, plogic returns a code list, the same representation as `"abc"`. So `split_string("10 20", " ", "", Ps), maplist(number_codes, Ns, Ps)` gives `Ns = [10,20]`. `format/3` writes to `atom(A)`, `codes(C)`, `codes(C, Tail)`, `chars(C)`, `chars(C, Tail)` or `string(S)` (a code list). It supports `~w ~p ~q ~a ~d ~D ~f ~e ~g ~s ~c ~r ~R ~i ~* ~n ~~` and column alignment with `~t ~| ~+`.
 - **All-solutions and ranges:** `findall/3` `between/3` `succ/2` `length/2`.
 - **Lists:** `member` `memberchk` `append/3` `reverse` `nth0` `nth1` `last` `sum_list` `max_list` `min_list` `msort` `sort/2` `include` `exclude` `maplist/2..4` `foldl/4..6`.
-- **Not yet:** DCGs (`-->` and `phrase/2,3`), SWI's string type, running directives such as `:- initialization(main)`, modules, `op/3` and I/O. See `PLAN.md`.
+- **Not yet:** DCGs (`-->` and `phrase/2,3`), SWI's string type, `format/1,2` and other output, running directives such as `:- initialization(main)`, modules, `op/3` and I/O. See `PLAN.md`.
 
 ## Development
 
