@@ -151,6 +151,10 @@ impl<'a> W<'a> {
     }
 
     fn write(&mut self, t: &Term, maxp: u32, oparg: bool) {
+        crate::grow(|| self.write_level(t, maxp, oparg))
+    }
+
+    fn write_level(&mut self, t: &Term, maxp: u32, oparg: bool) {
         let t = self.store.dr(t);
         match &t {
             Term::Arg(i) => {

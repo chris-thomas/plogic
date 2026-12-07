@@ -1,0 +1,70 @@
+name: Rust backend
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    name: test (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Install plogic and the test tools
+        run: python -m pip install -e . pytest ipython maturin
+      - name: Build plogic_rs
+        working-directory: rust
+        run: maturin build --release -o dist
+      - name: Install plogic_rs
+        run: python -m pip install plogic_rs --no-index --find-links rust/dist
+      - name: Test the Python engine
+        run: python -m pytest -q tests
+      - name: Test the Rust engine
+        env:
+          PLOGIC_BACKEND: rust
+        run: python -m pytest -q tests
+      - name: Compare the engines on random programs
+        run: |
+          python tools/compare_rust.py --part syntax --n 500
+          python tools/compare_rust.py --part engine --n 500
+          python tools/compare_rust.py --part datalog --n 500
+
+  wheels:
+    name: wheels (${{ matrix.os }})
+    needs: test
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-latest
+            target: x86_64
+          - os: windows-latest
+            target: x64
+          - os: macos-latest
+            target: universal2-apple-darwin
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: PyO3/maturin-action@v1
+        with:
+          working-directory: rust
+          target: ${{ matrix.target }}
+          args: --release --out dist
+          manylinux: auto
+      - uses: actions/upload-artifact@v4
+        with:
+          name: plogic_rs-${{ matrix.os }}
+          path: rust/dist/*.whl

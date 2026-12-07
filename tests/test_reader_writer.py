@@ -58,3 +58,21 @@ def test_query_syntax_error():
     from plogic import check
     assert check('', 'X = f(1 2)').error == {'category': 'syntax_error', 'col': 9,
         'message': 'query `X = f(1 2)` has a syntax error at `2` (column 9): expected `,` or `)`'}
+
+
+def test_deep_nesting_in_a_small_thread_stack():
+    "Deep terms give answers or `resource_error`, never a crash, even on a 512 KiB thread stack (Windows threads get 1 MiB)."
+    import threading
+    from plogic import check
+    out = []
+    def run():
+        for d in (3000, 30000):
+            for t in ('f(' * d + 'a' + ')' * d, '(' * d + 'a' + ')' * d, '- ' * d + 'a', '[' * d + ']' * d):
+                r = check('', f'X = {t}, Y = X, X == Y')
+                out.append(r.status if r.status == 'ok' else r.error['category'])
+    old = threading.stack_size(512 * 1024)
+    try:
+        th = threading.Thread(target=run); th.start(); th.join()
+    finally: threading.stack_size(old)
+    assert len(out) == 8 and set(out) <= {'ok', 'resource_error'}, out
+    assert out[4:] == ['resource_error'] * 4, out  # 30000 levels is past both engines' limit

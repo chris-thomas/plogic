@@ -1,0 +1,3 @@
+# Check out text files with LF line endings on every platform. The Rust engine embeds
+# plogic/library.pl byte for byte, so CRLF there would change clause text in its messages.
+* text=auto eol=lf

@@ -441,6 +441,10 @@ impl<'a> Parser<'a> {
     }
 
     fn parse(&mut self, maxp: u32, arg: bool) -> Res<(Term, u32)> {
+        crate::grow(|| self.parse_level(maxp, arg))
+    }
+
+    fn parse_level(&mut self, maxp: u32, arg: bool) -> Res<(Term, u32)> {
         self.depth += 1;
         if self.depth > MAX_DEPTH {
             return Err(PlError::new("resource_error", "term too deeply nested"));

@@ -126,6 +126,10 @@ fn to_pyterm<'py>(py: Python<'py>, cls: &Cls<'py>, st: &Store, t: &Term, vars: &
 /// An argument for a Python predicate, as `plogic.to_python`: atom -> str, number -> number,
 /// proper list -> list, others as Python terms.
 fn to_python<'py>(py: Python<'py>, cls: &Cls<'py>, st: &Store, t: &Term, vars: &mut VarMap) -> PyResult<Bound<'py, PyAny>> {
+    crate::grow(|| to_python_level(py, cls, st, t, vars))
+}
+
+fn to_python_level<'py>(py: Python<'py>, cls: &Cls<'py>, st: &Store, t: &Term, vars: &mut VarMap) -> PyResult<Bound<'py, PyAny>> {
     let t = st.dr(t);
     match &t {
         Term::Atom(a) if *a == NIL => Ok(PyList::empty(py).into_any()),
@@ -148,6 +152,10 @@ fn to_python<'py>(py: Python<'py>, cls: &Cls<'py>, st: &Store, t: &Term, vars: &
 /// A Python value as a term, as `plogic.from_python`: str -> atom, list/tuple -> list, numbers and
 /// plogic terms as they are.
 fn from_python(py: Python<'_>, cls: &Cls<'_>, st: &mut Store, x: &Bound<'_, PyAny>, vars: &mut VarMap) -> PyResult<Term> {
+    crate::grow(|| from_python_level(py, cls, st, x, vars))
+}
+
+fn from_python_level(py: Python<'_>, cls: &Cls<'_>, st: &mut Store, x: &Bound<'_, PyAny>, vars: &mut VarMap) -> PyResult<Term> {
     if x.is_instance_of::<pyo3::types::PyBool>() {
         return Err(PyTypeError::new_err("booleans are not Prolog terms"));
     }

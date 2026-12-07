@@ -31,6 +31,16 @@ cd rust && maturin develop --release   # into the active virtualenv
 PLOGIC_BACKEND=rust python -c "import plogic; print(plogic.check('p(1). p(2).', 'p(X)'))"
 ```
 
+On Windows, building needs Rust's MSVC toolchain and the Visual Studio C++ Build Tools; set the
+variable with `$env:PLOGIC_BACKEND="rust"` (PowerShell) or `set PLOGIC_BACKEND=rust` (cmd). The
+`Rust backend` GitHub workflow builds and tests the extension on Linux, Windows and macOS, and
+builds wheels for all three, which it keeps as downloadable artifacts.
+
+The parser, writer and Python conversions are recursive, but they move to a fresh heap-allocated
+stack segment when the thread's stack runs low (the `stacker` crate), so deeply nested terms work
+the same on small thread stacks (1 MiB on Windows) as on large ones, up to the nesting limit of
+20,000 levels.
+
 `plogic_rs.Engine` (Prolog) and `plogic_rs.Datalog` can also be used directly: `consult(text)`
 returns `None` or an error dict, and `check(query, ...)` returns the dict that
 `plogic.Result.to_dict()` gives.
