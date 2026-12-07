@@ -1,0 +1,25 @@
+[package]
+name = "plogic-rs"
+version = "0.1.0"
+edition = "2021"
+description = "Rust core for plogic, a Prolog/Datalog verifier"
+publish = false
+
+[lib]
+name = "plogic_rs"
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+num-bigint = "0.4"
+num-traits = "0.2"
+num-integer = "0.1"
+unicode-general-category = "1"
+pyo3 = { version = "0.25", features = ["extension-module", "abi3-py310", "num-bigint"], optional = true }
+
+[features]
+default = []
+python = ["pyo3"]
+
+[profile.release]
+lto = true
+codegen-units = 1

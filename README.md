@@ -189,6 +189,18 @@ A Python predicate receives atoms as `str`, numbers as numbers, proper lists as 
 - **Lists:** `member` `memberchk` `append/3` `reverse` `nth0` `nth1` `last` `sum_list` `max_list` `min_list` `msort` `sort/2` `include` `exclude` `maplist/2..4` `foldl/4..6`.
 - **Not yet:** DCGs (`-->` and `phrase/2,3`), SWI's string type, `format/1,2` and other output, running directives such as `:- initialization(main)`, modules, `op/3` and I/O. See `PLAN.md`.
 
+## Rust backend (optional)
+
+`rust/` holds a Rust port of both modes, `plogic_rs`, for when the Python engine is too slow. It gives the same answers, error messages, traces, proofs and step counts, and is 13–29× faster on Prolog benchmarks and 5–12× on Datalog ones. Build it into your environment and switch it on with an environment variable; the Python API stays the same:
+
+```bash
+pip install maturin
+(cd rust && maturin develop --release)
+PLOGIC_BACKEND=rust python -c "import plogic; print(plogic.check('p(1). p(2).', 'p(X)'))"
+```
+
+`PLOGIC_BACKEND=rust pytest tests` runs the whole suite on it, and `tools/compare_rust.py` compares the two engines on random programs. See `rust/README.md`.
+
 ## Development
 
 ```bash

@@ -13,7 +13,7 @@ status, error category and the solutions (in order for Prolog, as a set for Data
 SWI-Prolog runs `tools/difftest_driver.pl` with `double_quotes=codes`; Datalog cases run
 there with `:- table` on every rule head, which gives the same least model.
 """
-import argparse, json, random, re, subprocess, sys, time
+import argparse, json, os, random, re, subprocess, sys, time
 from collections import Counter, defaultdict
 from pathlib import Path
 
@@ -683,7 +683,9 @@ def main(argv=None):
     ap.add_argument('--query', nargs='+', help='triage: run these queries through both engines and print both results')
     ap.add_argument('--program', default='', help='with --query: the program text')
     ap.add_argument('--mode', default='prolog', choices=['prolog', 'datalog'])
+    ap.add_argument('--engine', default='python', choices=['python', 'rust'], help='plogic backend (rust needs plogic_rs)')
     a = ap.parse_args(argv)
+    if a.engine == 'rust': os.environ['PLOGIC_BACKEND'] = 'rust'  # read when each Engine is made
     if a.query:
         cases = [dict(id=f'q_{i}', kind='query', mode=a.mode, program=a.program, query=q, tabled=[]) for i, q in enumerate(a.query)]
         for c, p, s, sig in run(cases)[0]:

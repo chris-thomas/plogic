@@ -6,7 +6,7 @@
 >>> check('', 'X is 1 // 0').error['category']
 'evaluation_error'
 """
-import json, inspect
+import json, inspect, os
 from dataclasses import dataclass, field
 from importlib.resources import files
 from .terms import Atom, Var, Struct, NIL, mklist, list_items, deref, resolve, indicator
@@ -128,7 +128,12 @@ class Engine:
         self.db, self.pyfns, self.tabled = {}, {}, set()
         self.library = _library() if mode == 'prolog' else {}
         self.datalog = None
-        if mode == 'datalog':
+        self._rs = None  # the Rust engine (`PLOGIC_BACKEND=rust`): consult, check, query, register, explain and follows run there
+        if os.environ.get('PLOGIC_BACKEND') == 'rust':
+            import plogic_rs
+            if mode == 'prolog': self._rs = plogic_rs.Engine(**{k: self.limits[k] for k in DEFAULTS})
+            else: self._rs = plogic_rs.Datalog(self.limits['max_steps'], self.limits['max_trace_events'])
+        if mode == 'datalog' and self._rs is None:
             from .datalog import Datalog
             self.datalog = Datalog()
 
@@ -136,6 +141,9 @@ class Engine:
 
     def consult(self, text):
         "Add the clauses in `text`. Returns a `Result` (never raises). On error nothing is added."
+        if self._rs is not None:
+            err = self._rs.consult(text)
+            return Result('ok') if err is None else Result('error', error=err)
         try:
             clauses = read_program(text)
             if self.datalog is not None: self.datalog.add(clauses)
@@ -230,6 +238,7 @@ class Engine:
         if self.mode != 'prolog': raise ValueError('Python predicates are only supported in Prolog mode')
         key = (name, arity)
         if key in CONTROL or key in DET or key in NONDET: raise ValueError(f'{name}/{arity} is a builtin')
+        if self._rs is not None: return self._rs.register(name, arity, fn)
         self.pyfns[key] = _python_pred(name, arity, fn)
 
     def existence_error(self, name, n):
@@ -267,6 +276,9 @@ class Engine:
     def check(self, query, max_solutions=None, trace=False, max_steps=None, max_depth=None, max_trace_events=None):
         "Run `query` and return a `Result` (never raises)."
         ms, md, mt = self._opts(max_steps, max_depth, max_trace_events)
+        if self._rs is not None:
+            if self.mode == 'datalog': return Result(**self._rs.check(query, max_solutions, trace, ms, mt))
+            return Result(**self._rs.check(query, max_solutions, trace, ms, md, mt))
         r, out = Result('ok'), {}
         try:
             if max_solutions is None or max_solutions > 0:
@@ -290,6 +302,18 @@ class Engine:
     def query(self, query, max_steps=None, max_depth=None):
         "Iterate over solutions as `dict[str, Term]`. Raises `QueryError` on an error or limit."
         ms, md, _ = self._opts(max_steps, max_depth, None)
+        if self._rs is not None and self.mode == 'datalog':
+            r = self._rs.query(query, ms)
+            if r[0] != 'solutions': raise QueryError(Result(r[0], error=r[1], steps=r[2]))
+            yield from r[1]
+            return
+        if self._rs is not None:
+            q = self._rs.query(query, ms, md)
+            while True:
+                r = q.next()
+                if r[0] == 'solution': yield r[1]
+                elif r[0] == 'done': return
+                else: raise QueryError(Result(r[0], error=r[1], steps=r[2]))
         out = {}
         try: yield from self._solve(query, ms, md, False, 0, out)
         except PlogicError as e:
@@ -300,10 +324,12 @@ class Engine:
 
     def explain(self, fact):
         "Proof tree of a derived (or given) fact as nested dicts, or None if it does not hold. Datalog mode."
+        if self._rs is not None and self.mode == 'datalog': return self._rs.explain(fact)
         return self._dl('explain').explain(fact)
 
     def follows(self, fact, from_facts=()):
         "True if one rule application derives `fact` from `from_facts` plus the program's facts. Datalog mode."
+        if self._rs is not None and self.mode == 'datalog': return self._rs.follows(fact, list(from_facts))
         return self._dl('follows').follows(fact, from_facts)
 
     def _dl(self, what):
