@@ -18,6 +18,8 @@ pub enum Term {
     Int(i64),
     Big(Rc<BigInt>),
     Float(f64),
+    /// A string, as SWI-Prolog 7 has: `"abc"` reads as one.
+    Str(Rc<str>),
     Cmp(Rc<Cmp>),
 }
 
@@ -60,6 +62,9 @@ impl Drop for Cmp {
 impl Term {
     pub fn atom(s: &str) -> Term {
         Term::Atom(atoms::atom(s))
+    }
+    pub fn string(s: &str) -> Term {
+        Term::Str(Rc::from(s))
     }
     pub fn cmp(name: Atom, args: Vec<Term>) -> Term {
         let tmpl = args.iter().any(|a| match a {
@@ -485,7 +490,7 @@ impl Store {
         true
     }
 
-    /// Standard order: Var < Number < Atom < Compound.
+    /// Standard order: Var < Number < String < Atom < Compound, as SWI-Prolog orders them.
     pub fn compare(&self, a: &Term, b: &Term) -> Ordering {
         let mut stack: Vec<(Term, Term)> = vec![(a.clone(), b.clone())];
         while let Some((a, b)) = stack.pop() {
@@ -506,6 +511,11 @@ impl Store {
                         return atoms::name(*x).cmp(&atoms::name(*y));
                     }
                 }
+                (Term::Str(x), Term::Str(y)) => {
+                    if x != y {
+                        return x.cmp(y);
+                    }
+                }
                 (Term::Cmp(p), Term::Cmp(q)) => {
                     if Rc::ptr_eq(p, q) {
                         continue;
@@ -514,7 +524,9 @@ impl Store {
                         return p.args.len().cmp(&q.args.len());
                     }
                     if p.name != q.name {
-                        return atoms::name(p.name).cmp(&atoms::name(q.name));
+                        // a list cell orders as '[|]', as in SWI-Prolog 7
+                        let n = p.args.len();
+                        return atoms::name(crate::builtins::cmp_name(p.name, n)).cmp(&atoms::name(crate::builtins::cmp_name(q.name, n)));
                     }
                     for (x, y) in p.args.iter().zip(q.args.iter()).rev() {
                         stack.push((x.clone(), y.clone()));
@@ -536,8 +548,9 @@ fn rank(t: &Term) -> u8 {
     match t {
         Term::Var(_) | Term::Arg(_) => 0,
         Term::Int(_) | Term::Big(_) | Term::Float(_) => 1,
-        Term::Atom(_) => 3,
-        Term::Cmp(_) => 4,
+        Term::Str(_) => 3, // strings sort before atoms, as in SWI-Prolog
+        Term::Atom(_) => 4,
+        Term::Cmp(_) => 5,
     }
 }
 
@@ -546,6 +559,7 @@ fn rank(t: &Term) -> u8 {
 pub fn atomic_eq(a: &Term, b: &Term) -> bool {
     match (a, b) {
         (Term::Atom(x), Term::Atom(y)) => x == y,
+        (Term::Str(x), Term::Str(y)) => x == y,
         (Term::Int(x), Term::Int(y)) => x == y,
         (Term::Big(x), Term::Big(y)) => x == y,
         (Term::Float(x), Term::Float(y)) => (x == y && x.is_sign_negative() == y.is_sign_negative()) || (x.is_nan() && y.is_nan()), // NaN = NaN, as SWI
@@ -657,7 +671,7 @@ fn same_leaf(a: &Term, b: &Term) -> bool {
     match (a, b) {
         (Term::Var(x), Term::Var(y)) => x == y,
         (Term::Arg(x), Term::Arg(y)) => x == y,
-        (Term::Atom(_), Term::Atom(_)) | (Term::Int(_), Term::Int(_)) | (Term::Big(_), Term::Big(_)) | (Term::Float(_), Term::Float(_)) => atomic_eq(a, b),
+        (Term::Atom(_), Term::Atom(_)) | (Term::Str(_), Term::Str(_)) | (Term::Int(_), Term::Int(_)) | (Term::Big(_), Term::Big(_)) | (Term::Float(_), Term::Float(_)) => atomic_eq(a, b),
         _ => false,
     }
 }

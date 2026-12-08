@@ -59,6 +59,7 @@ fn read_program(py: Python<'_>, text: &str) -> PyResult<PyObject> {
 /// plogic's Python term classes.
 struct Cls<'py> {
     atom: Bound<'py, PyAny>,
+    string: Bound<'py, PyAny>,
     var: Bound<'py, PyAny>,
     strct: Bound<'py, PyAny>,
     plerr: Bound<'py, PyAny>,
@@ -66,7 +67,7 @@ struct Cls<'py> {
 
 fn classes(py: Python<'_>) -> PyResult<Cls<'_>> {
     let t = py.import("plogic.terms")?;
-    Ok(Cls { atom: t.getattr("Atom")?, var: t.getattr("Var")?, strct: t.getattr("Struct")?, plerr: py.import("plogic.errors")?.getattr("PlogicError")? })
+    Ok(Cls { atom: t.getattr("Atom")?, string: t.getattr("String")?, var: t.getattr("Var")?, strct: t.getattr("Struct")?, plerr: py.import("plogic.errors")?.getattr("PlogicError")? })
 }
 
 /// Rust variables and the Python `Var`s that stand for them, so a `Var` passed out comes back as the same variable.
@@ -99,6 +100,7 @@ fn to_pyterm<'py>(py: Python<'py>, cls: &Cls<'py>, st: &Store, t: &Term, vars: &
                 Term::Atom(a) => out.push(cls.atom.call1((atoms::name(a).to_string(),))?),
                 x @ (Term::Int(_) | Term::Big(_)) => out.push(int_py(py, &x)?),
                 Term::Float(f) => out.push(PyFloat::new(py, f).into_any()),
+                Term::Str(s) => out.push(cls.string.call1((&*s,))?),
                 Term::Var(v) => {
                     let o = match vars.iter().find(|(k, _)| *k == v) {
                         Some((_, o)) => o.bind(py).clone(),
@@ -397,6 +399,7 @@ impl PyEngine {
     ) -> PyResult<Bound<'py, PyDict>> {
         let ms = max_solutions.map(|x| x.max(0) as usize);
         let r = self.eng.check(query, ms, trace, max_steps, max_depth, max_trace_events);
+        raise_pending()?;
         let d = PyDict::new(py);
         d.set_item("status", r.status)?;
         let sols = PyList::empty(py);
@@ -449,7 +452,9 @@ impl PyQuery {
             Some(q) => q,
             None => return Ok(("done", 0u64).into_pyobject(py)?.into_any().unbind()),
         };
-        match q.m.solve() {
+        let r = q.m.solve();
+        raise_pending()?;
+        match r {
             Ok(true) => {
                 let cls = classes(py)?;
                 let d = PyDict::new(py);
@@ -548,6 +553,7 @@ impl PyDatalog {
         let (mut status, mut error, mut steps, mut tr): (&str, Option<PlError>, i64, Option<Vec<crate::datalog::Derivation>>) = ("ok", None, 0, None);
         if max_solutions.map_or(true, |m| m > 0) {
             let (r, st, t) = self.dl.query(query, max_steps.unwrap_or(self.max_steps), trace, max_trace_events.unwrap_or(self.max_trace_events));
+            raise_pending()?;
             tr = t;
             steps = st;
             match r {
@@ -584,6 +590,7 @@ impl PyDatalog {
     fn query(&mut self, py: Python<'_>, query: &str, max_steps: Option<i64>) -> PyResult<PyObject> {
         let ms = max_steps.unwrap_or(self.max_steps);
         let (r, steps, _) = self.dl.query(query, ms, false, 0);
+        raise_pending()?;
         match r {
             Ok(solutions) => {
                 let cls = classes(py)?;
@@ -641,8 +648,36 @@ impl PyDatalog {
     }
 }
 
+thread_local! {
+    /// The KeyboardInterrupt (or other signal error) that stopped the last run, raised once the run returns.
+    static PENDING: std::cell::RefCell<Option<PyErr>> = const { std::cell::RefCell::new(None) };
+}
+
+/// Let Ctrl-C stop a long query: the solver polls this hook, which runs Python's signal handlers.
+fn install_interrupt_hook() {
+    crate::solver::INTERRUPT.with(|h| {
+        *h.borrow_mut() = Some(Box::new(|| {
+            Python::with_gil(|py| match py.check_signals() {
+                Ok(()) => false,
+                Err(e) => {
+                    PENDING.with(|p| *p.borrow_mut() = Some(e));
+                    true
+                }
+            })
+        }))
+    });
+}
+
+fn raise_pending() -> PyResult<()> {
+    match PENDING.with(|p| p.borrow_mut().take()) {
+        Some(e) => Err(e),
+        None => Ok(()),
+    }
+}
+
 #[pymodule]
 fn plogic_rs(m: &Bound<'_, PyModule>) -> PyResult<()> {
+    install_interrupt_hook();
     m.add_class::<PyDatalog>()?;
     m.add_function(wrap_pyfunction!(roundtrip, m)?)?;
     m.add_function(wrap_pyfunction!(read_program, m)?)?;

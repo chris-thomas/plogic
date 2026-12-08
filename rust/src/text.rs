@@ -1,5 +1,6 @@
-//! Text predicates: `split_string/4`, `format/3`, `atomic_list_concat/2,3`, `sub_atom/5` and the
-//! SWI-Prolog string predicates (a port of text.py). Strings are code lists, as `"abc"` is.
+//! Text predicates: `split_string/4`, `format/3`, `atomic_list_concat/2,3`, `sub_atom/5`,
+//! `sub_string/5` and the SWI-Prolog string predicates (a port of text.py). Strings are SWI-Prolog 7
+//! strings (`Term::Str`); text arguments may be atoms, strings, numbers, code lists or char lists.
 use crate::fxhash::Map;
 use crate::arith::{domain_error, eval, inst_error, type_error, N};
 use crate::atoms::{self, NIL};
@@ -12,7 +13,7 @@ use num_bigint::BigInt;
 use num_traits::{Signed, ToPrimitive, Zero};
 use std::rc::Rc;
 
-/// Text of an atom, number, or code or char list; `type_error(what)` for anything else.
+/// Text of an atom, string, number, or code or char list; `type_error(what)` for anything else.
 fn text(store: &Store, t: &Term, what: &str) -> Res<String> {
     let t = store.dr(t);
     match &t {
@@ -75,20 +76,30 @@ fn split_string(m: &mut Machine, a: &[Term]) -> Res<bool> {
     let s: Vec<char> = text(&m.store, &a[0], "string")?.chars().collect();
     let sep: Vec<char> = text(&m.store, &a[1], "string")?.chars().collect();
     let pad: Vec<char> = text(&m.store, &a[2], "string")?.chars().collect();
-    let parts: Vec<Term> = split_text(&s, &sep, &pad).iter().map(|x| codes(x, nil())).collect();
+    let parts: Vec<Term> = split_text(&s, &sep, &pad).iter().map(|x| Term::string(x)).collect();
     Ok(m.unify(&a[3], &mklist(parts, nil())))
 }
 
-// ---------- strings as code lists ----------
+// ---------- strings ----------
 
 fn atom_string(m: &mut Machine, a: &[Term]) -> Res<bool> {
     let t = m.store.dr(&a[0]);
     if !is_var(&t) {
         let s = text(&m.store, &t, "atomic")?;
-        return Ok(m.unify(&a[1], &codes(&s, nil())));
+        return Ok(m.unify(&a[1], &Term::string(&s)));
     }
     let s = text(&m.store, &a[1], "string")?;
     Ok(m.unify(&t, &Term::atom(&s)))
+}
+
+fn string_to_atom(m: &mut Machine, a: &[Term]) -> Res<bool> {
+    let t = m.store.dr(&a[0]);
+    if !is_var(&t) {
+        let s = text(&m.store, &t, "string")?;
+        return Ok(m.unify(&a[1], &Term::atom(&s)));
+    }
+    let s = text(&m.store, &a[1], "atomic")?;
+    Ok(m.unify(&t, &Term::string(&s)))
 }
 
 fn number_string(m: &mut Machine, a: &[Term]) -> Res<bool> {
@@ -102,7 +113,7 @@ fn number_string(m: &mut Machine, a: &[Term]) -> Res<bool> {
             return Err(type_error(&m.store, "number", &n));
         }
         let t = text_of(&m.store, &n, "atomic")?;
-        return Ok(m.unify(&s, &codes(&t, nil())));
+        return Ok(m.unify(&s, &Term::string(&t)));
     }
     // as SWI-Prolog: no layout, and text that is not a number fails
     match parse_number(&text(&m.store, &s, "string")?, false) {
@@ -118,7 +129,7 @@ fn string_codes(m: &mut Machine, a: &[Term]) -> Res<bool> {
         return Ok(m.unify(&a[1], &codes(&s, nil())));
     }
     let s = text(&m.store, &a[1], "list")?;
-    Ok(m.unify(&t, &codes(&s, nil())))
+    Ok(m.unify(&t, &Term::string(&s)))
 }
 
 fn string_chars(m: &mut Machine, a: &[Term]) -> Res<bool> {
@@ -128,7 +139,7 @@ fn string_chars(m: &mut Machine, a: &[Term]) -> Res<bool> {
         return Ok(m.unify(&a[1], &chars(&s, nil())));
     }
     let s = text(&m.store, &a[1], "list")?;
-    Ok(m.unify(&t, &codes(&s, nil())))
+    Ok(m.unify(&t, &Term::string(&s)))
 }
 
 fn string_length(m: &mut Machine, a: &[Term]) -> Res<bool> {
@@ -138,6 +149,153 @@ fn string_length(m: &mut Machine, a: &[Term]) -> Res<bool> {
     }
     let s = text(&m.store, &a[0], "string")?;
     Ok(m.unify(&n, &Term::Int(s.chars().count() as i64)))
+}
+
+/// string_code(?Index, +String, ?Code): the code at 1-based `Index` (fails outside the string), or every index in turn.
+fn string_code(m: &mut Machine, a: &[Term], state: Option<State>) -> Res<(bool, Option<State>)> {
+    type St = (Rc<Vec<char>>, usize);
+    let (s, mut i): St = match state {
+        Some(st) => st.downcast_ref::<St>().unwrap().clone(),
+        None => {
+            let s: Vec<char> = text(&m.store, &a[1], "string")?.chars().collect();
+            let i = m.store.dr(&a[0]);
+            match i {
+                Term::Var(_) => (Rc::new(s), 1),
+                Term::Int(k) if k < 0 => return Err(domain_error(&m.store, "not_less_than_zero", &i)),
+                Term::Int(k) => {
+                    let ok = k >= 1 && (k as usize) <= s.len() && m.unify(&a[2], &Term::Int(s[k as usize - 1] as i64));
+                    return Ok((ok, None));
+                }
+                Term::Big(ref b) if b.is_negative() => return Err(domain_error(&m.store, "not_less_than_zero", &i)),
+                Term::Big(_) => return Ok((false, None)),
+                _ => return Err(type_error(&m.store, "integer", &i)),
+            }
+        }
+    };
+    while i <= s.len() {
+        let (mark, nv) = (m.store.trail.len(), m.store.vals.len());
+        if m.unify(&a[0], &Term::Int(i as i64)) && m.unify(&a[2], &Term::Int(s[i - 1] as i64)) {
+            let next: Option<State> = if i < s.len() { Some(Rc::new((s.clone(), i + 1))) } else { None };
+            return Ok((true, next));
+        }
+        m.store.restore(mark, nv);
+        i += 1;
+    }
+    Ok((false, None))
+}
+
+/// Split a string into lines (a final newline ends the last line), or join lines, each ending in a newline.
+fn string_lines(m: &mut Machine, a: &[Term]) -> Res<bool> {
+    let t = m.store.dr(&a[0]);
+    if !is_var(&t) {
+        let s = text(&m.store, &t, "string")?;
+        let mut lines: Vec<&str> = s.split('\n').collect();
+        if lines.last() == Some(&"") {
+            lines.pop();
+        }
+        return Ok(m.unify(&a[1], &mklist(lines.into_iter().map(Term::string).collect(), nil())));
+    }
+    let (items, tail) = list_items(&m.store, &a[1]);
+    if !tail.is_atom(NIL) {
+        return Err(if is_var(&tail) { inst() } else { type_error(&m.store, "list", &m.store.dr(&a[1])) });
+    }
+    let mut out = String::new();
+    for x in items {
+        out.push_str(&text(&m.store, &x, "string")?);
+        out.push('\n');
+    }
+    Ok(m.unify(&t, &Term::string(&out)))
+}
+
+fn string_lower(m: &mut Machine, a: &[Term]) -> Res<bool> {
+    let s = text(&m.store, &a[0], "string")?.to_lowercase();
+    Ok(m.unify(&a[1], &Term::string(&s)))
+}
+fn string_upper(m: &mut Machine, a: &[Term]) -> Res<bool> {
+    let s = text(&m.store, &a[0], "string")?.to_uppercase();
+    Ok(m.unify(&a[1], &Term::string(&s)))
+}
+fn upcase_atom(m: &mut Machine, a: &[Term]) -> Res<bool> {
+    let s = text(&m.store, &a[0], "atomic")?.to_uppercase();
+    Ok(m.unify(&a[1], &Term::atom(&s)))
+}
+fn downcase_atom(m: &mut Machine, a: &[Term]) -> Res<bool> {
+    let s = text(&m.store, &a[0], "atomic")?.to_lowercase();
+    Ok(m.unify(&a[1], &Term::atom(&s)))
+}
+fn text_to_string(m: &mut Machine, a: &[Term]) -> Res<bool> {
+    let s = text(&m.store, &a[0], "text")?;
+    Ok(m.unify(&a[1], &Term::string(&s)))
+}
+
+/// The term that text `t` reads as, with fresh variables (`term_string/2`, `term_to_atom/2`).
+fn parse_text(m: &mut Machine, t: &Term) -> Res<Term> {
+    let s = text(&m.store, t, "text")?;
+    let (tmpl, n, _) = crate::reader::read_term(&s)?;
+    Ok(m.store.instantiate(&tmpl, &mut vec![None; n]))
+}
+
+/// term_string/2 (`as_atom` false) or term_to_atom/2: write the term, or parse the text when only it is bound.
+fn term_text(m: &mut Machine, a: &[Term], as_atom: bool) -> Res<bool> {
+    let t = m.store.dr(&a[0]);
+    if is_var(&t) && !is_var(&m.store.dr(&a[1])) {
+        let p = parse_text(m, &a[1])?;
+        return Ok(m.unify(&t, &p));
+    }
+    let s = fmt(&m.store, &t, true);
+    Ok(m.unify(&a[1], &if as_atom { Term::atom(&s) } else { Term::string(&s) }))
+}
+fn term_string(m: &mut Machine, a: &[Term]) -> Res<bool> {
+    term_text(m, a, false)
+}
+fn term_to_atom(m: &mut Machine, a: &[Term]) -> Res<bool> {
+    term_text(m, a, true)
+}
+
+/// As `atom_concat/3`, making strings: with only the third argument bound it enumerates the splits.
+fn string_concat(m: &mut Machine, a: &[Term], state: Option<State>) -> Res<(bool, Option<State>)> {
+    type St = (Rc<Vec<char>>, usize);
+    let (s, mut i): St = match state {
+        Some(st) => st.downcast_ref::<St>().unwrap().clone(),
+        None => {
+            let (x, y, z) = (m.store.dr(&a[0]), m.store.dr(&a[1]), m.store.dr(&a[2]));
+            for t in [&x, &y, &z] {
+                if matches!(t, Term::Cmp(_)) {
+                    return Err(type_error(&m.store, "atomic", t));
+                }
+            }
+            if !is_var(&x) && !is_var(&y) {
+                let r = text(&m.store, &x, "text")? + &text(&m.store, &y, "text")?;
+                return Ok((m.unify(&z, &Term::string(&r)), None));
+            }
+            if is_var(&z) {
+                return Err(inst());
+            }
+            let s = text(&m.store, &z, "text")?;
+            if !is_var(&x) {
+                let p = text(&m.store, &x, "text")?;
+                let ok = s.starts_with(p.as_str()) && m.unify(&y, &Term::string(&s[p.len()..]));
+                return Ok((ok, None));
+            }
+            if !is_var(&y) {
+                let q = text(&m.store, &y, "text")?;
+                let ok = s.ends_with(q.as_str()) && m.unify(&x, &Term::string(&s[..s.len() - q.len()]));
+                return Ok((ok, None));
+            }
+            (Rc::new(s.chars().collect()), 0)
+        }
+    };
+    while i <= s.len() {
+        let (mark, nv) = (m.store.trail.len(), m.store.vals.len());
+        let (p, q): (String, String) = (s[..i].iter().collect(), s[i..].iter().collect());
+        if m.unify(&a[0], &Term::string(&p)) && m.unify(&a[1], &Term::string(&q)) {
+            let next: Option<State> = if i < s.len() { Some(Rc::new((s.clone(), i + 1))) } else { None };
+            return Ok((true, next));
+        }
+        m.store.restore(mark, nv);
+        i += 1;
+    }
+    Ok((false, None))
 }
 
 // ---------- atomic_list_concat/2,3 ----------
@@ -205,28 +363,34 @@ fn int_arg(store: &Store, t: &Term) -> Res<Option<i64>> {
     }
 }
 
-/// sub_atom(+Atom, ?Before, ?Length, ?After, ?Sub): solutions by increasing Before, then Length.
-fn sub_atom(m: &mut Machine, a: &[Term], state: Option<State>) -> Res<(bool, Option<State>)> {
-    type St = (Rc<Vec<char>>, Rc<Vec<(i64, i64)>>, usize);
-    let (s, cands, mut i): St = match state {
+/// sub_atom/5 (`as_atom`) or sub_string/5: solutions by increasing Before, then increasing Length.
+fn sub_text(m: &mut Machine, a: &[Term], state: Option<State>, as_atom: bool) -> Res<(bool, Option<State>)> {
+    // (text, candidates (Before, Length), next candidate, Sub when it was bound)
+    type St = (Rc<Vec<char>>, Rc<Vec<(i64, i64)>>, usize, Option<Term>);
+    let (s, cands, mut i, fixed): St = match state {
         Some(st) => st.downcast_ref::<St>().unwrap().clone(),
         None => {
             let t = m.store.dr(&a[0]);
-            let s: Vec<char> = match &t {
-                Term::Var(_) => return Err(inst()),
-                Term::Atom(x) => atoms::name(*x).chars().collect(),
-                _ => return Err(type_error(&m.store, "atom", &t)),
-            };
+            if is_var(&t) {
+                return Err(inst());
+            }
+            if as_atom && !matches!(t, Term::Atom(_) | Term::Str(_)) {
+                return Err(type_error(&m.store, "atom", &t));
+            }
+            let s: Vec<char> = text(&m.store, &t, "string")?.chars().collect();
             let n = s.len() as i64;
             let (b, l, af) = (int_arg(&m.store, &a[1])?, int_arg(&m.store, &a[2])?, int_arg(&m.store, &a[3])?);
             let sub = m.store.dr(&a[4]);
-            let cands: Vec<(i64, i64)> = match &sub {
-                Term::Atom(x) => {
-                    let sc: Vec<char> = atoms::name(*x).chars().collect();
-                    let k = sc.len() as i64;
-                    (0..(n - k + 1).max(0)).filter(|&b| s[b as usize..].starts_with(&sc)).map(|b| (b, k)).collect()
-                }
-                Term::Var(_) => match (b, l, af) {
+            if matches!(sub, Term::Cmp(_)) {
+                return Err(type_error(&m.store, if as_atom { "atom" } else { "string" }, &sub));
+            }
+            let (cands, fixed): (Vec<(i64, i64)>, Option<Term>) = if !is_var(&sub) {
+                // only where Sub occurs; Sub matches on text, as sub_atom(abc, B, L, A, "b")
+                let sc: Vec<char> = text(&m.store, &sub, "string")?.chars().collect();
+                let k = sc.len() as i64;
+                ((0..(n - k + 1).max(0)).filter(|&b| s[b as usize..].starts_with(&sc)).map(|b| (b, k)).collect(), Some(sub))
+            } else {
+                let c = match (b, l, af) {
                     (Some(b), Some(l), _) => vec![(b, l)],
                     (Some(b), None, Some(af)) => vec![(b, n - b - af)],
                     (None, Some(l), Some(af)) => vec![(n - l - af, l)],
@@ -234,10 +398,10 @@ fn sub_atom(m: &mut Machine, a: &[Term], state: Option<State>) -> Res<(bool, Opt
                     (None, Some(l), None) => if (0..=n).contains(&l) { (0..=n - l).map(|b| (b, l)).collect() } else { vec![] },
                     (None, None, Some(af)) => if (0..=n).contains(&af) { (0..=n - af).map(|b| (b, n - af - b)).collect() } else { vec![] },
                     (None, None, None) => (0..=n).flat_map(|b| (0..=n - b).map(move |l| (b, l))).collect(),
-                },
-                _ => return Err(type_error(&m.store, "atom", &sub)),
+                };
+                (c, None)
             };
-            (Rc::new(s), Rc::new(cands), 0)
+            (Rc::new(s), Rc::new(cands), 0, fixed)
         }
     };
     let n = s.len() as i64;
@@ -248,14 +412,27 @@ fn sub_atom(m: &mut Machine, a: &[Term], state: Option<State>) -> Res<(bool, Opt
             continue;
         }
         let (mark, nv) = (m.store.trail.len(), m.store.vals.len());
-        let sub: String = s[b as usize..(b + l) as usize].iter().collect();
-        if m.unify(&a[1], &Term::Int(b)) && m.unify(&a[2], &Term::Int(l)) && m.unify(&a[3], &Term::Int(n - b - l)) && m.unify(&a[4], &Term::atom(&sub)) {
-            let next: Option<State> = if i < cands.len() { Some(Rc::new((s.clone(), cands.clone(), i))) } else { None };
+        let sub = match &fixed {
+            Some(x) => x.clone(),
+            None => {
+                let t: String = s[b as usize..(b + l) as usize].iter().collect();
+                if as_atom { Term::atom(&t) } else { Term::string(&t) }
+            }
+        };
+        if m.unify(&a[1], &Term::Int(b)) && m.unify(&a[2], &Term::Int(l)) && m.unify(&a[3], &Term::Int(n - b - l)) && m.unify(&a[4], &sub) {
+            let next: Option<State> = if i < cands.len() { Some(Rc::new((s.clone(), cands.clone(), i, fixed.clone()))) } else { None };
             return Ok((true, next));
         }
         m.store.restore(mark, nv);
     }
     Ok((false, None))
+}
+
+fn sub_atom(m: &mut Machine, a: &[Term], state: Option<State>) -> Res<(bool, Option<State>)> {
+    sub_text(m, a, state, true)
+}
+fn sub_string(m: &mut Machine, a: &[Term], state: Option<State>) -> Res<(bool, Option<State>)> {
+    sub_text(m, a, state, false)
 }
 
 // ---------- format/3 ----------
@@ -440,6 +617,7 @@ pub fn format_text(store: &Store, f: &str, args: Vec<Term>) -> Res<String> {
                 let x = store.dr(&take!());
                 match &x {
                     Term::Atom(a) => push(&mut out, &atoms::name(*a)),
+                    Term::Str(s) => push(&mut out, s),
                     _ => return Err(argtype(store, 'a', &x)),
                 }
             }
@@ -513,9 +691,9 @@ pub fn format_text(store: &Store, f: &str, args: Vec<Term>) -> Res<String> {
                 push(&mut out, &format!("{}{}", if xb.is_negative() { "-" } else { "" }, ds));
             }
             's' => {
-                // a code or char list, or an atom (SWI also takes a string)
+                // a string, a code or char list, or an atom
                 let x = store.dr(&take!());
-                if !(matches!(x, Term::Atom(_)) || x.as_cmp(atoms::DOT, 2).is_some()) {
+                if !(matches!(x, Term::Atom(_) | Term::Str(_)) || x.as_cmp(atoms::DOT, 2).is_some()) {
                     return Err(argtype(store, 's', &x));
                 }
                 match text(store, &x, "text") {
@@ -537,6 +715,11 @@ pub fn format_text(store: &Store, f: &str, args: Vec<Term>) -> Res<String> {
                 column(&mut out, &mut fills, &mut stop, &mut seg, &mut shift, t, abs);
             }
             '+' => {
+                if out[seg.min(out.len())..].contains(&'\n') {
+                    // a newline since the last column stop: columns count from the new line
+                    stop = 0;
+                    shift = 0;
+                }
                 let t = stop + arg.unwrap_or(8);
                 column(&mut out, &mut fills, &mut stop, &mut seg, &mut shift, t, false);
             }
@@ -572,7 +755,8 @@ fn format3(m: &mut Machine, a: &[Term]) -> Res<bool> {
         let k = (&*atoms::name(c.name), c.args.len());
         let r = match k {
             ("atom", 1) => Some(Term::atom(&s)),
-            ("string", 1) | ("codes", 1) => Some(codes(&s, nil())),
+            ("string", 1) => Some(Term::string(&s)),
+            ("codes", 1) => Some(codes(&s, nil())),
             ("codes", 2) => Some(codes(&s, c.args[1].clone())),
             ("chars", 1) => Some(chars(&s, nil())),
             ("chars", 2) => Some(chars(&s, c.args[1].clone())),
@@ -585,7 +769,7 @@ fn format3(m: &mut Machine, a: &[Term]) -> Res<bool> {
     let (fm, _) = m.store.to_template(&Term::cmp_s("existence_error", vec![Term::atom("stream"), sink.clone()]));
     Err(PlError::new(
         "existence_error",
-        format!("format/3: `{}` is not an output plogic supports; use atom(A), codes(C) or chars(C)", fmt(&m.store, &sink, true)),
+        format!("format/3: `{}` is not an output plogic supports; use atom(A), string(S), codes(C) or chars(C)", fmt(&m.store, &sink, true)),
     )
     .formal(fm))
 }
@@ -598,6 +782,15 @@ pub fn register(b: &mut Map<PKey, Builtin>) {
         ("string_codes", 2, string_codes),
         ("string_chars", 2, string_chars),
         ("string_length", 2, string_length),
+        ("string_to_atom", 2, string_to_atom),
+        ("string_lines", 2, string_lines),
+        ("string_lower", 2, string_lower),
+        ("string_upper", 2, string_upper),
+        ("upcase_atom", 2, upcase_atom),
+        ("downcase_atom", 2, downcase_atom),
+        ("text_to_string", 2, text_to_string),
+        ("term_string", 2, term_string),
+        ("term_to_atom", 2, term_to_atom),
         ("atomic_list_concat", 2, alc2),
         ("atomic_list_concat", 3, alc3),
         ("format", 3, format3),
@@ -606,4 +799,7 @@ pub fn register(b: &mut Map<PKey, Builtin>) {
         b.insert((atoms::atom(n), *a), Builtin::Det(*f));
     }
     b.insert((atoms::atom("sub_atom"), 5), Builtin::Nondet(sub_atom));
+    b.insert((atoms::atom("sub_string"), 5), Builtin::Nondet(sub_string));
+    b.insert((atoms::atom("string_code"), 3), Builtin::Nondet(string_code));
+    b.insert((atoms::atom("string_concat"), 3), Builtin::Nondet(string_concat));
 }

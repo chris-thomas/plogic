@@ -69,7 +69,10 @@ pub enum Kind {
     QAtom,
     Var,
     Num,
+    /// `"..."`: a string, or codes, chars or an atom (see `Parser::double_quotes`)
     Str,
+    /// `` `...` ``: always codes
+    Bq,
     Punct,
     End,
     Eof,
@@ -172,7 +175,7 @@ pub fn tokenize(src: &[char]) -> Res<Vec<Token>> {
         } else if c == '\'' || c == '"' || c == '`' {
             let (j, s) = quoted(src, i)?;
             i = j;
-            toks.push(tok(if c == '\'' { Kind::QAtom } else { Kind::Str }, s, None, start));
+            toks.push(tok(if c == '\'' { Kind::QAtom } else if c == '"' { Kind::Str } else { Kind::Bq }, s, None, start));
         } else if "()[]{},|".contains(c) {
             i += 1;
             if c == '|' && i < n && src[i] == '|' {
@@ -371,6 +374,27 @@ pub struct Clause {
     pub text: String,
 }
 
+/// What `"abc"` reads as: a string (SWI-Prolog 7's default), codes, chars or an atom.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum DoubleQuotes {
+    String,
+    Codes,
+    Chars,
+    Atom,
+}
+
+impl DoubleQuotes {
+    pub fn from_name(s: &str) -> Option<DoubleQuotes> {
+        Some(match s {
+            "string" => DoubleQuotes::String,
+            "codes" => DoubleQuotes::Codes,
+            "chars" => DoubleQuotes::Chars,
+            "atom" => DoubleQuotes::Atom,
+            _ => return None,
+        })
+    }
+}
+
 struct Parser<'a> {
     src: &'a [char],
     toks: Vec<Token>,
@@ -378,6 +402,17 @@ struct Parser<'a> {
     varmap: Vec<(String, u32)>,
     nvars: u32,
     depth: usize,
+    double_quotes: DoubleQuotes,
+}
+
+/// The value `t` sets if it is `:- set_prolog_flag(double_quotes, V)` with a valid `V`.
+fn double_quotes_directive(t: &Term) -> Option<DoubleQuotes> {
+    let d = t.as_cmp(atoms::NECK, 1)?;
+    let f = d.args[0].as_cmp(atoms::atom("set_prolog_flag"), 2)?;
+    match (&f.args[0], &f.args[1]) {
+        (Term::Atom(k), Term::Atom(v)) if &*atoms::name(*k) == "double_quotes" => DoubleQuotes::from_name(&atoms::name(*v)),
+        _ => None,
+    }
 }
 
 const MAX_DEPTH: usize = 20_000;
@@ -492,7 +527,17 @@ impl<'a> Parser<'a> {
         match t.kind {
             Kind::Num => Ok((t.num.clone().unwrap(), 0)),
             Kind::Var => Ok((self.var(&t.text), 0)),
-            Kind::Str => Ok((mklist(t.text.chars().map(|c| Term::Int(c as i64)).collect(), Term::Atom(NIL)), 0)),
+            Kind::Str => Ok((
+                match self.double_quotes {
+                    DoubleQuotes::Codes => mklist(t.text.chars().map(|c| Term::Int(c as i64)).collect(), Term::Atom(NIL)),
+                    DoubleQuotes::Chars => mklist(t.text.chars().map(|c| Term::atom(&c.to_string())).collect(), Term::Atom(NIL)),
+                    DoubleQuotes::Atom => Term::atom(&t.text),
+                    DoubleQuotes::String => Term::string(&t.text),
+                },
+                0,
+            )),
+            // `abc` is codes, as SWI's back_quotes=codes
+            Kind::Bq => Ok((mklist(t.text.chars().map(|c| Term::Int(c as i64)).collect(), Term::Atom(NIL)), 0)),
             Kind::Punct => match t.text.as_str() {
                 "(" => {
                     let x = self.parse(1200, false)?.0;
@@ -543,6 +588,7 @@ impl<'a> Parser<'a> {
         if nt.kind == Kind::Punct && nt.text == "(" && !nt.layout {
             self.i += 1;
             let args = self.args()?;
+            let name = if name == "[|]" && args.len() == 2 { "." } else { name }; // '[|]'(H, T) is a list cell, as in SWI-Prolog 7
             return Ok((Term::cmp_s(name, args), 0));
         }
         if can_be_op && name == "-" && nt.kind == Kind::Num && !nt.layout {
@@ -606,7 +652,7 @@ pub fn negate(t: &Term) -> Term {
 /// Source text of token `t`, as written (quoted text keeps its quotes).
 fn tok_text(src: &[char], t: &Token) -> String {
     let end = match t.kind {
-        Kind::QAtom | Kind::Str => quoted(src, t.pos).ok().map(|x| x.0),
+        Kind::QAtom | Kind::Str | Kind::Bq => quoted(src, t.pos).ok().map(|x| x.0),
         Kind::Num => number(src, t.pos).ok().map(|x| x.0),
         _ => return t.text.clone(),
     };
@@ -681,12 +727,17 @@ fn locate(mut e: PlError, src: &[char], start: Option<usize>, query: bool) -> Pl
 pub fn read_program(text: &str) -> Res<Vec<Clause>> {
     let src: Vec<char> = text.chars().collect();
     let toks = tokenize(&src).map_err(|e| locate(e, &src, None, false))?;
-    let mut p = Parser { src: &src, toks, i: 0, varmap: Vec::new(), nvars: 0, depth: 0 };
+    let mut p = Parser { src: &src, toks, i: 0, varmap: Vec::new(), nvars: 0, depth: 0, double_quotes: DoubleQuotes::String };
     let mut out = Vec::new();
     while p.peek().kind != Kind::Eof {
         let start = p.peek().pos;
         match p.clause() {
-            Ok(c) => out.push(c),
+            Ok(c) => {
+                if let Some(dq) = double_quotes_directive(&c.term) {
+                    p.double_quotes = dq; // for the rest of this text, as SWI scopes the flag to the file
+                }
+                out.push(c)
+            }
             Err(e) => return Err(locate(e, &src, Some(start), false)),
         }
     }
@@ -703,7 +754,7 @@ pub fn read_term(text: &str) -> Res<(Term, usize, Vec<(String, u32)>)> {
             let k = toks.len() - 2;
             toks.remove(k);
         }
-        let mut p = Parser { src: &src, toks, i: 0, varmap: Vec::new(), nvars: 0, depth: 0 };
+        let mut p = Parser { src: &src, toks, i: 0, varmap: Vec::new(), nvars: 0, depth: 0, double_quotes: DoubleQuotes::String };
         if p.peek().kind == Kind::Eof {
             return Err(p.err("empty term"));
         }

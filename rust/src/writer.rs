@@ -22,10 +22,14 @@ fn plain(name: &str) -> bool {
     name.chars().all(is_symbol_char) && !name.starts_with("/*") && name != "."
 }
 
-fn esc(c: char, out: &mut String) {
+/// Escape `c` inside a quoted atom (`quote` = `'`) or string (`quote` = `"`), as SWI-Prolog writes it.
+fn esc(c: char, quote: char, out: &mut String) {
     match c {
         '\\' => out.push_str("\\\\"),
-        '\'' => out.push_str("\\'"),
+        q if q == quote => {
+            out.push('\\');
+            out.push(q)
+        }
         '\n' => out.push_str("\\n"),
         '\t' => out.push_str("\\t"),
         '\r' => out.push_str("\\r"),
@@ -45,9 +49,22 @@ pub fn fmt_atom(name: &str, quoted: bool) -> String {
     }
     let mut s = String::from("'");
     for c in name.chars() {
-        esc(c, &mut s);
+        esc(c, '\'', &mut s);
     }
     s.push('\'');
+    s
+}
+
+/// A string's text: as written (`write`), or in double quotes with escapes (`writeq`).
+pub fn fmt_string(text: &str, quoted: bool) -> String {
+    if !quoted {
+        return text.to_string();
+    }
+    let mut s = String::from("\"");
+    for c in text.chars() {
+        esc(c, '"', &mut s);
+    }
+    s.push('"');
     s
 }
 
@@ -164,6 +181,7 @@ impl<'a> W<'a> {
             Term::Var(_) => self.emit("_".into()),
             Term::Int(_) | Term::Big(_) => self.emit(int_text(&t)),
             Term::Float(f) => self.emit(fmt_float(*f)),
+            Term::Str(s) => self.emit(fmt_string(s, self.quoted)),
             Term::Atom(a) => {
                 if oparg && is_op_atom(&t) {
                     self.out.push("(".into());

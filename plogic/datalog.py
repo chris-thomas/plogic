@@ -8,7 +8,7 @@ Every derived fact keeps its first derivation, for `explain()`, `follows()` and 
 ['r(a,b)', 'r(a,c)', 'r(b,c)']
 """
 import re
-from .terms import Atom, Var, Struct, deref
+from .terms import Atom, String, Var, Struct, deref
 from .reader import read_term
 from .writer import fmt
 from .tabling import table_keys
@@ -108,6 +108,7 @@ class _Compiler:
             return ('v', self.slots[t])
         if _const_ok(t): return ('c', t)
         if type(t) is float: self.unsupported(f'the float `{_fmt(t)}` (only atoms and integers are allowed)')
+        if type(t) is String: self.unsupported(f'the string `{_fmt(t)}` (only atoms and integers are allowed)')
         if type(t) is Atom or type(t) is Struct and t.name == '.' and len(t.args) == 2: self.unsupported(f'the list `{_fmt(t)}`')
         if type(t) is Struct and t.name in ('+', '-', '*', '/', '//', 'mod', '^', '**') and len(t.args) in (1, 2):
             self.unsupported(f'the arithmetic expression `{_fmt(t)}`')

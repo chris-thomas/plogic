@@ -10,7 +10,7 @@ Both engines stop after 20 solutions (Prolog mode; Datalog cases compare every a
 compared (`limit` outcomes are counted, not reported). Everything else must agree exactly:
 status, error category and the solutions (in order for Prolog, as a set for Datalog).
 
-SWI-Prolog runs `tools/difftest_driver.pl` with `double_quotes=codes`; Datalog cases run
+SWI-Prolog runs `tools/difftest_driver.pl` with its default flags (`"..."` is a string); Datalog cases run
 there with `:- table` on every rule head, which gives the same least model.
 """
 import argparse, json, os, random, re, subprocess, sys, time
@@ -20,7 +20,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 from plogic import check  # noqa: E402
-from plogic.terms import Atom, Var, Struct, mklist  # noqa: E402
+from plogic.terms import Atom, String, Var, Struct, mklist  # noqa: E402
 from plogic.writer import fmt  # noqa: E402
 
 DRIVER = Path(__file__).with_name('difftest_driver.pl')
@@ -314,13 +314,13 @@ FMT_DIRECTIVES = [('~w', 'any'), ('~q', 'any'), ('~p', 'any'), ('~a', 'atom'), (
 
 
 def gen_text(r):
-    "split_string/4, format/3, atomic_list_concat/2,3, sub_atom/5 and the string predicates (strings as code lists)."
+    "split_string/4, format/3, atomic_list_concat/2,3, sub_atom/5, sub_string/5 and the string predicates."
     g = Gen(r)
-    toa = 'toa(S, A) :- atom_codes(A, S).'  # SWI's results are strings, plogic's code lists: compare them as atoms
+    toa = 'toa(S, A) :- atom_codes(A, S).'  # fields as atoms, so a case also checks atom_codes/2 on strings
     words = ['a', 'bc', '', ' x ', '1', '-2', 'p q', 'é']
     def qs(x): return '"' + x.replace('\\', '\\\\').replace('"', '\\"') + '"'
     def qa(x): return text(A(x))
-    k = r.randrange(9)
+    k = r.randrange(12)
     if k <= 2:  # format/3
         parts, args = [], []
         for _ in range(r.randint(1, 5)):
@@ -330,9 +330,9 @@ def gen_text(r):
             if kind is None: continue
             good = r.random() < 0.85
             pools = {'any': [A('a'), A('B c'), 12, -1.5, S('f', A('x'), mklist([1])), A('☺'), S('-', 1, 2)],  # no []: see NOTES.md
-                     'atom': [A('ab'), A(''), A('it\'s')], 'int': [0, 7, -42, 1234567, 2**70, S('+', 1, 2)],
+                     'atom': [A('ab'), A(''), A('it\'s'), String('st')], 'int': [0, 7, -42, 1234567, 2**70, S('+', 1, 2)],
                      'num': [1.5, -0.25, 2, 1.0e10, 0.125, 2**70, S('/', 1, 3)], 'code': [65, 0x263A, 32],
-                     'text': [mklist([104, 105]), A('hi'), mklist([A('o'), A('k')])], 'star': [3]}
+                     'text': [mklist([104, 105]), A('hi'), mklist([A('o'), A('k')]), String('s t')], 'star': [3]}
             bad = [A('a'), 1.5, -1, S('f', A('x')), mklist([A('ab')])]
             if kind == 'star': args += [r.choice([0, 2, 3]), 0x78]
             else: args.append(r.choice(pools[kind]) if good else r.choice(bad))
@@ -340,7 +340,7 @@ def gen_text(r):
         if r.random() < 0.08 and args: args.pop()
         f = ''.join(parts)
         a = text(mklist(args)) if r.random() < 0.9 or len(args) != 1 else text(args[0])
-        sink = r.choice(['atom(A)', 'atom(A)', 'codes(C), atom_codes(A, C)', 'chars(C), atom_chars(A, C)'])
+        sink = r.choice(['atom(A)', 'atom(A)', 'string(A)', 'codes(C), atom_codes(A, C)', 'chars(C), atom_chars(A, C)'])
         q = f'format({sink.split(",")[0]}, {qs(f) if r.random() < 0.8 else qa(f)}, {a})' + (', ' + sink.split(', ', 1)[1] if ',' in sink else '')
         return 'prolog', '', q, []
     if k <= 4:  # split_string/4
@@ -364,6 +364,28 @@ def gen_text(r):
         args = [r.choice([str(r.randint(0, 4)), v]) if r.random() < 0.4 else v for v in ['B', 'L', 'A']]
         sub = r.choice(['Sub', 'Sub', qa('ab'), qa('l'), qa(''), qa('zz')])
         return 'prolog', '', f'sub_atom({qa(atom)}, {", ".join(args)}, {sub})', []
+    if k == 9:  # sub_string/5 and string_concat/3, all modes
+        st = r.choice(['abc', 'abab', '', 'hello', 'a b'])
+        if r.random() < 0.5:
+            args = [r.choice([str(r.randint(0, 4)), v]) if r.random() < 0.4 else v for v in ['B', 'L', 'A']]
+            sub = r.choice(['Sub', 'Sub', qs('ab'), qs('l'), qs(''), qa('b'), qs('zz')])
+            return 'prolog', '', f'sub_string({r.choice([qs, qs, qa])(st)}, {", ".join(args)}, {sub})', []
+        x, y, z = r.choice([('X', 'Y', qs(st)), (qs('ab'), 'Y', qs(st)), ('X', qs('b'), qs(st)), (qa('a'), '1', 'Z'), (qs(''), qs(''), 'Z'), ('X', 'Y', 'Z')])
+        return 'prolog', '', f'string_concat({x}, {y}, {z})', []
+    if k == 10:  # string_code/3, string_lines/2, string_to_atom/2, case conversion
+        st = r.choice(['abc', '', 'x\ny', 'a\n\nb\n', 'Mixed Case', 'é'])
+        q = r.choice([f'string_code({r.randint(-1, 4)}, {qs(st)}, C)', f'string_code(I, {qs(st)}, C)', f'string_lines({qs(st)}, L)',
+                      f'string_lines(S, {text(mklist([String(x) for x in r.sample(["a", "", "b c"], r.randint(0, 3))]))})',
+                      f'string_to_atom({qs(st)}, A)', f'string_to_atom(S, {qa(st)})', f'string_lower({qs(st)}, S)',
+                      f'string_upper({qa(st)}, S)', f'upcase_atom({qs(st)}, A)', f'downcase_atom({qa(st)}, A)', f'text_to_string({qa(st)}, S)',
+                      f'string({r.choice([qs(st), qa(st), "1", "[]"])})', f'X is {qs(st)} + 0'])
+        return 'prolog', '', q, []
+    if k == 11:  # strings in standard order, comparison and term_string/2
+        items = [r.choice([String('b'), String('a'), String(''), A('a'), A('b'), 1, 2.5, S('f', A('x'))]) for _ in range(r.randint(0, 5))]
+        q = r.choice([f'msort({text(mklist(items))}, L)', f'sort({text(mklist(items))}, L)', f'compare(O, {qs("a")}, {qa("a")})',
+                      f'{qs("ab")} == {qa("ab")}', f'{qs("ab")} = X, string(X)', f'term_string(T, {qs("f(X, " + chr(34) + "s" + chr(34) + ", Y, X)")})',
+                      f'term_string({text(S("f", A("a b"), String("s"), 1))}, S)', f'atom_length({qs("héllo")}, N)'])
+        return 'prolog', '', q, []
     # string predicates
     w = r.choice(words + ['12', ' 3.5 ', '0x1F', '1e3', 'abc'])
     q = r.choice([f'number_string(N, {qs(w)})', f'atom_string(A, {qs(w)})', f'atom_string({qa(w)}, _S), atom_codes(A, _S)',
@@ -517,6 +539,79 @@ REC_PROGS = [
 ]
 
 
+def gen_library(r):
+    "Term inspection, keysort/2, sort/4, the list, pairs and ordset library, aggregate_all/3, yall lambdas and assoc."
+    pick = r.choice
+    atoms = ['1', '2', '3', 'a', 'b', '0', '-4', '2.5', 'f(a)', 'g(1,b)', '"s"', 'X']
+    def lst(lo=0, hi=5, pool=atoms): return '[' + ','.join(pick(pool) for _ in range(r.randint(lo, hi))) + ']'
+    def ints(lo=0, hi=6): return lst(lo, hi, ['1', '2', '3', '0', '-4', '7', '2'])
+    def pairs(lo=0, hi=5): return '[' + ','.join(f'{pick(["1","2","3","a","b","2.0"])}-{pick(["x","y","1","z"])}' for _ in range(r.randint(lo, hi))) + ']'
+    def keys(lo=0, hi=7):  # distinct integer keys, unsorted
+        ks = r.sample(range(1, 20), r.randint(lo, hi)); return '[' + ','.join(f'{k}-v{k}' for k in ks) + ']'
+    term = lambda: pick(['f(a,X,b)', 'g(1)', 'foo', '7', '"s"', '[a,b]', 'X', 'h(Y,X,Y)', '-(1)', "'[|]'(a,b)", '{a}'])
+    k = r.randrange(26)
+    if k == 0: q = pick([f'functor({term()}, N, A)', f'functor(T, {pick(["foo","1","f(x)","[]","N"])}, {pick(["0","2","-1","a","N"])})'])
+    elif k == 1: q = f'arg({pick(["N","0","1","2","3","-1","a"])}, {term()}, A)'
+    elif k == 2:
+        univ = ['[foo,1,2]', '[foo]', '[]', '[1]', '[1,2]', '[f(x)]', '[f(x),1]', '[F,1]', '[foo|T0]', '[foo|a]', "['[|]',1,[]]", '["s"]']
+        q = pick([f'{term()} =.. L', f'T =.. {pick(univ)}'])
+    elif k == 3: q = pick([f'copy_term({term()}, C)', f'term_variables({term()}, Vs)', 'copy_term(f(X,Y,X), C), C = f(1,B,D)'])
+    elif k == 4: q = f'keysort({pick([pairs(), "[a-1,b]", "[X-1]", "[a-1|T]", "x"])}, L)'
+    elif k == 5:
+        key = pick(['0', '0', '1', '2', '-1', '1.0', 'K', 'a']); order = pick(['@<', '@=<', '@>', '@>=', 'foo', '1', 'O'])
+        l = pick([lst(), '[f(2,a),f(1,b),f(1,c),f(2,a)]', '[f(1),g(2,a)]', '[f(1,X),f(1,Y)]', '[c|a]', 'L0'])
+        q = f'sort({key}, {order}, {l}, L)'
+    elif k == 6: q = f'predsort({pick(["compare", "[O,A,B]>>compare(O,B,A)", "[O,A-_,B-_]>>compare(O,A,B)"])}, {pick([lst(), pairs()])}, L)'
+    elif k == 7: q = pick([f'pairs_keys_values({pairs()}, K, V)', f'pairs_keys_values(P, {lst(0,3)}, {lst(0,3)})', 'pairs_keys_values(P, K, V)',
+                           f'pairs_keys({pairs()}, K)', f'pairs_values({pairs()}, V)', f'transpose_pairs({pairs()}, T)'])
+    elif k == 8: q = pick([f'clumped({pick([lst(0, 6, ["a","b","1"]), "[a,a,b,a]"])}, C)', f'numlist({pick(["1","3","-2","a","X"])}, {pick(["3","1","4","b"])}, L)'])
+    elif k == 9: q = pick([f'max_member(M, {lst()})', f'min_member(M, {lst()})', f'list_to_set({lst(0, 7, ["a","b","1","1.0","X","Y"])}, S)'])
+    elif k == 10: q = f'{pick(["subtract","union","intersection"])}({lst(0,4,["a","b","1","c"])}, {lst(0,4,["a","b","1","c"])}, R)'
+    elif k == 11: q = pick([f'delete({lst()}, {pick(["a","1","f(_)","X"])}, R)', f'select({pick(["a","1","X"])}, {lst()}, R)',
+                           f'selectchk({pick(["a","1","X"])}, {lst()}, R)', f'select(a, {lst(0,3,["a","b"])}, z, R)', f'nextto(X, Y, {lst(0,4)})'])
+    elif k == 12: q = pick([f'permutation({lst(0,3,["a","b","c"])}, P)', f'flatten({pick(["[a,[b,[c,X]],[]]","a","[[1],[2,[3]]]","[]"])}, F)'])
+    elif k == 13: q = pick([f'partition([X]>>(X>1), {ints()}, I, E)', f'partition([X,O]>>compare(O,X,2), {ints()}, L, E, G)', f'partition([X,O]>>(O = X), {lst(0,3,["<","=",">","a"])}, L, E, G)',
+                           f'{pick(["sumlist","sum_list"])}({ints()}, S)', f'plus({pick(["1","X"])}, {pick(["2","Y"])}, {pick(["3","Z"])})'])
+    elif k == 14:
+        a, b = sorted(set(r.sample(['a', 'b', 'c', 'd', '1', '2'], r.randint(0, 4)))), sorted(set(r.sample(['a', 'b', 'c', 'd', '1', '2'], r.randint(0, 4))))
+        a, b = '[' + ','.join(a) + ']', '[' + ','.join(b) + ']'
+        q = pick([f'ord_union({a}, {b}, U)', f'ord_subtract({a}, {b}, U)', f'ord_intersection({a}, {b}, U)', f'ord_subset({a}, {b})',
+                  f'ord_memberchk({pick(["a","c","1"])}, {a})', f'list_to_ord_set({lst()}, S)', f'ord_add_element({a}, c, S)', f'ord_del_element({a}, b, S)'])
+    elif k in (15, 16):
+        gl = pick([f'member(X, {ints()})', 'member(X-W, [3-a,1-b,3-c,2-d])', 'member(X, [1,2.0,0])', 'fail', f'member(X, {lst()})', f'between(1, {r.randint(0,5)}, X)'])
+        t = pick(['count', 'sum(X)', 'max(X)', 'min(X)', 'max(X,W)', 'min(X,W)', 'bag(X)', 'set(X)', 'r(count,sum(X))', 'r(max(X),bag(X))',
+                  'r(min(X,W),count)', 'sum(X*2)', 'max(X+1)', 'foo', '1', 'f(foo)', 'T'])
+        q = f'aggregate_all({t}, {gl}, R)'
+    elif k == 17: q = pick([f'maplist([X,Y]>>(Y is X*2), {ints()}, L)', f'foldl([X,A0,A]>>(A is A0+X), {ints()}, 0, S)',
+                           f'include([X]>>(X > 1), {ints()}, L)', f'maplist([X]>>(Y = X), {ints(0,3)})', f'maplist({{Y}}/[X]>>(Y = X), {pick(["[1,1]","[1,2]","[]"])})',
+                           'N = 2, maplist([X,Y]>>(Y is X+N), [1,2], L)', 'call([X,Y]>>(Z = X-Y), 1, 2)', 'call([X]>>(Z = X), 1, 2)',
+                           'call(foo>>true, 1)', 'call([X|T]>>true, 1)', 'call(F>>true)', 'call({Y}/[X]>>(Y = X), 3)',
+                           'call({Y}/p, 1)', 'call(f/[X]>>true, 1)', 'call(Q/[X]>>true, 1)', 'call([]>>(Z = 1))', 'maplist([X]>>(X = f(_)), [A,B]), A == B'])
+    elif k == 18: q = pick(['forall(member(X, [1,2]), X > 0)', 'forall(member(X, [1,a]), integer(X))', 'once(member(X, [a,b]))',
+                           'ignore(member(X, [a,b]))', 'ignore(fail)', 'not(member(c, [a,b]))', 'once(fail)'])
+    elif k in (19, 20, 21):
+        kv = keys()
+        q = pick([f'list_to_assoc({kv}, A)', f'list_to_assoc({kv}, A), assoc_to_list(A, L)',
+                  f'list_to_assoc({kv}, A0), put_assoc({r.randint(0, 21)}, A0, new, A)',
+                  f'foldl([K-V,T0,T]>>put_assoc(K,T0,V,T), {kv}, t, A)',
+                  f'foldl([K-V,T0,T]>>put_assoc(K,T0,V,T), {kv}, t, A), assoc_to_keys(A, Ks), assoc_to_values(A, Vs)',
+                  f'list_to_assoc({kv}, A), get_assoc({r.randint(0, 21)}, A, V)',
+                  f'list_to_assoc({kv}, A), max_assoc(A, K, V), min_assoc(A, K2, V2)',
+                  f'list_to_assoc({kv}, A0), del_min_assoc(A0, K, V, A)', f'list_to_assoc({kv}, A0), del_max_assoc(A0, K, V, A)',
+                  f'foldl([K-V,T0,T]>>put_assoc(K,T0,V,T), {kv}, t, A0), del_assoc({r.randint(0, 21)}, A0, V, A)',
+                  f'list_to_assoc({kv}, A0), del_assoc({r.randint(0, 21)}, A0, V, A)',
+                  f'foldl([K-V,T0,T]>>put_assoc(K,T0,V,T), {kv}, t, A0), foldl([K-_,S0,S]>>del_assoc(K,S0,_,S), {kv}, A0, A)',
+                  f'list_to_assoc({kv}, A0), map_assoc([V,W]>>atom_length(V,W), A0, A)',
+                  'list_to_assoc([a-1,a-2], A)', 'list_to_assoc([a-1,b], A)', 'ord_list_to_assoc([b-1,a-2], A)', 'empty_assoc(A), get_assoc(x, A, V)'])
+    elif k == 22: q = pick([f'msort({lst()}, L), sort(0, @>=, L, D)', f'sort(0, @=<, {lst()}, L)', f'sort(1, @>=, {pairs()}, L)', f'sort(2, @<, {pairs()}, L)'])
+    elif k == 23: q = f'compare(O, {term()}, {term()})'
+    elif k == 24: q = pick(['functor(T, foo, 3), arg(2, T, x)', 'T =.. [p|Xs], length(Xs, 2)', 'functor([a], N, A)', "X = '[|]'(1, []), is_list(X)"])
+    else: q = pick([f'last({lst(1)}, X), nth0(I, {lst(1)}, X)', f'max_list({ints(1)}, M), min_list({ints(1)}, N)',
+                    f'aggregate_all(count, member(_, {lst()}), N)', f'aggregate_all(bag(X-Y), (member(X, {lst(0,3)}), member(Y, [p,q])), L)',
+                    f'findall(X-Y, nth1(X, {lst(0,4)}, Y), L), keysort(L, S), pairs_values(S, V)'])
+    return 'prolog', 'p(1, a).\np(2, b).', q, []
+
+
 def gen_recursion(r):
     prog, q = r.choice(REC_PROGS)
     elems = [A('a'), A('b'), 1, 2, 3]
@@ -529,7 +624,7 @@ def gen_recursion(r):
     return 'prolog', '\n'.join(lines), q.format(**fill), []
 
 
-GENERATORS = {'unify': gen_unify, 'arith': gen_arith, 'control': gen_control, 'lists': gen_lists,
+GENERATORS = {'library': gen_library, 'unify': gen_unify, 'arith': gen_arith, 'control': gen_control, 'lists': gen_lists,
               'datalog': gen_datalog, 'dynamic': gen_dynamic, 'catch': gen_catch, 'strings': gen_strings,
               'terms': gen_terms, 'atoms': gen_atoms, 'order': gen_order, 'recursion': gen_recursion, 'tabling': gen_tabling, 'text': gen_text}
 SET_KINDS = {'tabling'}  # Prolog kinds whose answers come back in an implementation-defined order (SWI's answer tries)

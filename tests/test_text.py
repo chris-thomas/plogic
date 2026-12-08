@@ -11,8 +11,8 @@ def sol(q, prog=''):
 def err(q): return check('', q).error['category']
 
 
-def test_split_string_fields_are_code_lists():
-    assert sol('split_string("a,b,,c", ",", "", P)') == [{'P': '[[97],[98],[],[99]]'}]
+def test_split_string_fields_are_strings():
+    assert sol('split_string("a,b,,c", ",", "", P)') == [{'P': '["a","b","","c"]'}]
     assert sol('split_string("/home//jan///nice/path", "/", "/", P), length(P, N)')[0]['N'] == '4'
     assert sol('split_string("  hi  ", "", " ", [P]), atom_codes(A, P)')[0]['A'] == 'hi'
 

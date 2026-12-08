@@ -1,7 +1,8 @@
-"""Terms: atoms, numbers, variables and compound terms.
+"""Terms: atoms, numbers, strings, variables and compound terms.
 
-Integers and floats are plain Python `int` and `float`. Atoms are interned, so
-two atoms with the same name are the same object:
+Integers and floats are plain Python `int` and `float`; strings are `String`,
+a `str` subclass. Atoms are interned, so two atoms with the same name are the
+same object:
 
 >>> Atom('foo') is Atom('foo')
 True
@@ -13,7 +14,7 @@ cells in an arena and refers to them by index.) Clause variables are stored as
 `Arg(i)` placeholders and renamed to fresh `Var`s on each call.
 """
 
-__all__ = ['Atom', 'Var', 'Struct', 'Arg', 'NIL', 'TRUE', 'mklist', 'list_items', 'deref',
+__all__ = ['Atom', 'String', 'Var', 'Struct', 'Arg', 'NIL', 'TRUE', 'mklist', 'list_items', 'deref',
            'is_callable', 'indicator', 'term_map', 'copy_term', 'resolve']
 
 
@@ -31,6 +32,16 @@ class Atom:
 
     def __repr__(self): return f'Atom({self.name!r})'
     def __reduce__(self): return (Atom, (self.name,))
+
+
+class String(str):
+    """A Prolog string, as in SWI-Prolog 7: `"abc"` reads as one. Its value is its text.
+
+    >>> String('ab') == 'ab', type(String('ab') + 'c') is str
+    (True, True)
+    """
+    __slots__ = ()
+    def __repr__(self): return f'String({str.__repr__(self)})'
 
 
 class Var:

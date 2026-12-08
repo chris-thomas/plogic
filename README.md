@@ -119,53 +119,66 @@ parent(tom, liz).
 The line magic shows solutions as a DataFrame if pandas is installed, and as an HTML table otherwise. It prints `true.` or `false.` for yes/no answers. The options are:
 
 - `%%prolog -m datalog -n kb2 --reset` picks the mode, the engine name and whether to start fresh.
+- `%%prolog --input data` makes the Python string `data` the fact `input(S)`, with `S` a string. `--lines data` makes facts `line(N, S)`, one per line, and `--grid data` makes facts `cell(R, C, Ch)`, one per character, with `Ch` a one-letter atom. Rows, columns and line numbers count from 0.
 - `%prolog -o res --limit 5 --trace ...` stores the `Result` in `res`, caps the number of solutions and records a trace.
+- `%prolog -v Xs=xs ...` binds the query variable `Xs` to the value of the Python expression `xs` before the query runs. A `str` becomes a string, a list a list and a dict a list of `Key-Value` pairs. Bound variables are left out of the answers. `-v` can be repeated.
+- `--max-steps N` and `--max-depth N` set the budgets: on `%%prolog` for every later query on that engine, on `%prolog` for that query only. `--aoc` sets both very high (10¹⁰ steps, a depth of 10⁷), for puzzle-sized searches. Ctrl-C (interrupting the kernel) stops a running query on either backend.
 
 ## Advent of Code
 
-Double-quoted text is a list of character codes (ISO `double_quotes=codes`), so Prolog can parse the puzzle input itself, and `assertz` memoises:
+Pass the puzzle input in with `--input`, and parse it with SWI-Prolog's string predicates and yall lambdas:
 
 ```python
-import json
+data = open('input.txt').read()   # here "3   4\n4   3\n2   5\n1   3\n3   9\n3   3\n"
+```
+
+```
+%%prolog --input data
+% the numbers in the input, then its two columns
+numbers(Ns) :- input(S), split_string(S, " \n", " \n", Ws), exclude(==(""), Ws, Ws1),
+    maplist([W, N]>>number_string(N, W), Ws1, Ns).
+columns([], [], []).
+columns([L, R|T], [L|Ls], [R|Rs]) :- columns(T, Ls, Rs).
+
+part1(T) :- numbers(Ns), columns(Ns, Ls, Rs), msort(Ls, L1), msort(Rs, R1),
+    foldl([L, R, A0, A]>>(A is A0 + abs(L - R)), L1, R1, 0, T).
+part2(T) :- numbers(Ns), columns(Ns, Ls, Rs), msort(Rs, R1), clumped(R1, Counts),
+    aggregate_all(sum(L * C), (member(L, Ls), memberchk(L-C, Counts)), T).
+```
+
+```
+%prolog part1(T)        % T = 11
+%prolog part2(T)        % T = 31
+```
+
+For a grid, `%%prolog --grid data` gives facts `cell(Row, Col, Char)`, so `cell(R, C, '#')` finds every `#`. The same loaders are `Engine` methods: `set_input(text)`, `set_lines(text)`, `set_grid(text)`, and `set_facts(name, rows)` for any table of Python values. Each replaces the facts it made before. The facts are dynamic, so the program can also `assertz` and `retract` them. `assertz` memoises, and memo facts are indexed on their first argument, so lookups stay fast with hundreds of thousands of them:
+
+```python
 from plogic import Engine
 
-eng = Engine()
-eng.consult(r'''
+eng = Engine(max_steps=10**8)
+eng.set_input("steps: 1, 3, 5\nheight: 100\n")
+eng.consult(r"""
 :- dynamic memo/2.
-
-% numbers(+Codes, -Ns): the integers in a code list, skipping everything else
-numbers([], []).
-numbers([C|Cs], [N|Ns]) :- digit(C), !, digits(Cs, Ds, Rest), number_codes(N, [C|Ds]), numbers(Rest, Ns).
-numbers([_|Cs], Ns) :- numbers(Cs, Ns).
-digits([C|Cs], [C|Ds], Rest) :- digit(C), !, digits(Cs, Ds, Rest).
-digits(Cs, [], Cs).
-digit(C) :- C >= 0'0, C =< 0'9.
 
 % ways(+N, +Steps, -W): ways to climb N stairs taking any of Steps at a time (memoised)
 ways(0, _, 1) :- !.
 ways(N, _, 0) :- N < 0, !.
 ways(N, _, W) :- memo(N, W), !.
-ways(N, Steps, W) :- findall(X, (member(S, Steps), M is N - S, ways(M, Steps, X)), Xs),
-    sum_list(Xs, W), assertz(memo(N, W)).
+ways(N, Steps, W) :- aggregate_all(sum(X), (member(S, Steps), M is N - S, ways(M, Steps, X)), W), assertz(memo(N, W)).
 
-solve(Text, W) :- numbers(Text, Ns), append(Steps, [H], Ns), ways(H, Steps, W).
-''')
-text = "steps: 1, 3, 5\nheight: 100\n"         # e.g. open('input.txt').read()
-eng.check(f'solve({json.dumps(text)}, W)').solutions   # [{'W': '20285172757012753619'}]
+numbers(S, Ns) :- split_string(S, "\n:, ", "\n:, ", Ws),
+    foldl([W, A0, A]>>(number_string(N, W) -> A = [N|A0] ; A = A0), Ws, [], R), reverse(R, Ns).
+solve(W) :- input(S), numbers(S, Ns), append(Steps, [H], Ns), ways(H, Steps, W).
+""")
+eng.check('solve(W)').solutions   # [{'W': '20285172757012753619'}]
 ```
 
-`json.dumps` turns a Python string into a valid double-quoted Prolog string. Memo facts are indexed on their first argument, so lookups stay fast with hundreds of thousands of them. Asserted clauses last for the life of the `Engine`; `check()` starts a fresh one each time.
+Asserted clauses last for the life of the `Engine`; `check()` starts a fresh one each time. For maps and priority queues there is `library(assoc)`: `list_to_assoc`, `put_assoc`, `get_assoc` and `del_min_assoc` work in O(log n).
 
-You can also parse the input in Python, then pass facts in or call Python from Prolog:
+You can also call Python from Prolog:
 
 ```python
-from plogic import Engine
-
-eng = Engine()
-eng.consult('\n'.join(f'depth({i}, {d}).' for i, d in enumerate([199, 200, 208, 210, 200])))
-eng.consult('inc(N) :- findall(I, (depth(I, D), J is I - 1, depth(J, P), D > P), L), length(L, N).')
-next(eng.query('inc(N)'))['N']                  # 3
-
 eng.register('digits', 2, lambda n, ds: [(n, [int(c) for c in str(n)])])
 eng.check('digits(1203, Ds), sum_list(Ds, S)').solutions   # [{'Ds': '[1,2,0,3]', 'S': '6'}]
 ```
@@ -177,17 +190,24 @@ A Python predicate receives atoms as `str`, numbers as numbers, proper lists as 
 - **Control:** `,` `;` `->` `\+` `!` `call/1..8` `true` `fail` `false` `catch/3` `throw/1`. Cut is local to its clause, and opaque in `\+`, `call/N`, `findall/3` and `catch/3`.
 - **Dynamic database:** `assertz/1` `asserta/1` `assert/1` `retract/1` `retractall/1` `clause/2` `abolish/1`, with the ISO logical update view: a running call doesn't see clauses added or removed after it started. Predicates created by `assert*` or `retractall`, or declared with `:- dynamic f/1.`, are dynamic. Consulted predicates are static, as in SWI-Prolog.
 - **Tabling:** `:- table path/2.` (or `:- table p/1, q/2.`) memoises a predicate's answers, so left recursion and cyclic graphs terminate and each subgoal is solved once. Tables last for one query, so they never go stale after `assertz` or `retract`. Answers come back in the order plogic finds them, which differs from SWI-Prolog's. Table modes (answer subsumption, such as `:- table path(_,_,min)`) and incremental tabling aren't supported. In Datalog mode, `:- table` is accepted and changes nothing, because every Datalog predicate is already evaluated to completion.
-- **Text:** `"abc"` and `` `abc` `` read as code lists (`[97,98,99]`), as in ISO and SWI-Prolog with `double_quotes=codes`.
-- **Directives:** `:- table`, `:- dynamic`, `:- discontiguous` and `:- set_prolog_flag(double_quotes, codes)`. Other directives are rejected, not run.
+- **Text:** `"abc"` reads as a string, as in SWI-Prolog 7, and `` `abc` `` as a code list (`[97,98,99]`). `:- set_prolog_flag(double_quotes, codes)` (or `chars`, `atom`, `string`) changes how `"..."` reads in the rest of that program text. Strings sort after numbers and before atoms, and `writeq` writes them in double quotes.
+- **Directives:** `:- table`, `:- dynamic`, `:- discontiguous` and `:- set_prolog_flag(double_quotes, V)`. Other directives are rejected, not run.
 - **Terms and arithmetic:**
   - Comparison: `=` `\=` `==` `\==` `@<` `@>` `@=<` `@>=` `compare/3`.
   - Arithmetic: `is` `=:=` `=\=` `<` `>` `=<` `>=`, with `+ - * / // mod rem ^ ** abs min max sign gcd msb truncate float integer`. Integers are unbounded, and `//`, `mod` and `rem` follow SWI's rounding and sign rules.
-  - Type checks: `var` `nonvar` `atom` `number` `integer` `float` `atomic` `compound` `is_list` `ground`.
+  - Type checks: `var` `nonvar` `atom` `number` `integer` `float` `atomic` `compound` `callable` `string` `is_list` `ground`.
+  - Inspecting and building terms: `functor/3` `arg/3` (`N` unbound enumerates) `=../2` `copy_term/2` `term_variables/2`. A list cell's name is `'[|]'`, as in SWI-Prolog 7.
 - **Atoms:** `atom_chars` `atom_codes` `atom_length` `atom_number` `number_codes` `char_code` `atom_concat/3` (all modes) `sub_atom/5` `atomic_list_concat/2,3` (including split mode: `atomic_list_concat(L, ',', 'a,b')`).
-- **Parsing and building text:** `split_string/4`, `format/3` and `number_string/2` `atom_string/2` `string_codes/2` `string_chars/2` `string_length/2`. plogic has no string type: where SWI-Prolog returns a string, plogic returns a code list, the same representation as `"abc"`. So `split_string("10 20", " ", "", Ps), maplist(number_codes, Ns, Ps)` gives `Ns = [10,20]`. `format/3` writes to `atom(A)`, `codes(C)`, `codes(C, Tail)`, `chars(C)`, `chars(C, Tail)` or `string(S)` (a code list). It supports `~w ~p ~q ~a ~d ~D ~f ~e ~g ~s ~c ~r ~R ~i ~* ~n ~~` and column alignment with `~t ~| ~+`.
-- **All-solutions and ranges:** `findall/3` `between/3` `succ/2` `length/2`.
-- **Lists:** `member` `memberchk` `append/3` `reverse` `nth0` `nth1` `last` `sum_list` `max_list` `min_list` `msort` `sort/2` `include` `exclude` `maplist/2..4` `foldl/4..6`.
-- **Not yet:** DCGs (`-->` and `phrase/2,3`), SWI's string type, `format/1,2` and other output, running directives such as `:- initialization(main)`, modules, `op/3` and I/O. See `PLAN.md`.
+- **Strings:** `split_string/4` `string_lines/2` `sub_string/5` `string_concat/3` `string_code/3` `string_chars/2` `string_codes/2` `string_length/2` `string_lower/2` `string_upper/2` `number_string/2` `atom_string/2` `string_to_atom/2` `text_to_string/2` `term_string/2` `term_to_atom/2` `upcase_atom/2` `downcase_atom/2`. They take any text (atom, string, number, code or char list) and return strings, as in SWI-Prolog. So `split_string("10 20", " ", "", Ps), maplist([P, N]>>number_string(N, P), Ps, Ns)` gives `Ns = [10,20]`.
+- **format/3** writes to `atom(A)`, `string(S)`, `codes(C)`, `codes(C, Tail)`, `chars(C)` or `chars(C, Tail)`. It supports `~w ~p ~q ~a ~d ~D ~f ~e ~g ~s ~c ~r ~R ~i ~* ~n ~~` and column alignment with `~t ~| ~+`.
+- **All-solutions and ranges:** `findall/3` `aggregate_all/3` `between/3` `numlist/3` `succ/2` `plus/3` `length/2`. `aggregate_all/3` takes `count`, `sum(E)`, `max(E)`, `min(E)`, `max(E, W)`, `min(E, W)`, `bag(T)`, `set(T)` or a compound of these such as `r(count, sum(E))`; `max` and `min` fail when there are no solutions.
+- **Control:** `once/1` `ignore/1` `forall/2` `not/1`.
+- **Lists:** `member` `memberchk` `append/3` `reverse` `nth0` `nth1` `last` `nextto` `select/3,4` `selectchk` `subtract` `intersection` `union` `delete` `exclude` `include` `partition/4,5` `sum_list` `sumlist` `max_list` `min_list` `max_member` `min_member` `list_to_set` `permutation` `flatten` `clumped` `maplist/2..4` `foldl/4..6`.
+- **Sorting:** `msort/2` `sort/2` `sort/4` (on a key argument, ascending or descending, keeping or dropping duplicates) `predsort/3` `keysort/2`. All are stable.
+- **Pairs and sets:** `pairs_keys_values/3` `pairs_keys/2` `pairs_values/2` `transpose_pairs/2` `map_list_to_pairs/3`, and ordered sets: `list_to_ord_set` `ord_union/3` `ord_subtract` `ord_intersection/3` `ord_memberchk` `ord_subset` `ord_add_element` `ord_del_element`.
+- **library(assoc):** AVL trees with SWI-Prolog's layout: `empty_assoc` `put_assoc` `get_assoc` `list_to_assoc` `ord_list_to_assoc` `assoc_to_list` `assoc_to_keys` `assoc_to_values` `max_assoc` `min_assoc` `del_assoc` `del_min_assoc` `del_max_assoc` `map_assoc/2,3`.
+- **yall lambdas:** `[X, Y]>>Goal`, `{Free}/[X]>>Goal` and `{Free}/Goal`, as in SWI-Prolog: each call copies the lambda, so a variable outside it is shared only if it is bound when the lambda runs or is listed in `{Free}`. `\X^Goal` (the older yall form, which SWI-Prolog 9 dropped) also works.
+- **Not yet:** DCGs (`-->` and `phrase/2,3`), `bagof/3` and `setof/3`, dicts, `char_type/2`, global variables, `format/1,2` and other output, running directives such as `:- initialization(main)`, modules, `op/3` and I/O. See `PLAN.md`.
 
 ## Rust backend (optional)
 

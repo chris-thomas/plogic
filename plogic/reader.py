@@ -9,7 +9,7 @@
 Errors are `PlogicError('syntax_error', ...)`, with `line` and `col` (1-based).
 """
 import re
-from .terms import Atom, Var, Struct, NIL, mklist, str_int
+from .terms import Atom, String, Var, Struct, NIL, mklist, str_int, deref
 from .errors import PlogicError
 
 __all__ = ['OPS_INFIX', 'OPS_PREFIX', 'Clause', 'read_program', 'read_term', 'tokenize']
@@ -96,7 +96,7 @@ def tokenize(src):
             add('atom', src[start:i])
         elif c in "'\"`":
             i, val = _quoted(src, i, err)
-            add('qatom' if c == "'" else 'str', val)
+            add('qatom' if c == "'" else 'str' if c == '"' else 'bq', val)
         elif c in '()[]{},|':
             i += 1
             if c == '|' and i < n and src[i] == '|': err('`||` is not supported')
@@ -188,10 +188,15 @@ class Clause:
 TERM_END = {')', ',', '|', ']', '}'}
 
 
+DOUBLE_QUOTES = ('string', 'codes', 'chars', 'atom')
+
+
 class Parser:
-    def __init__(self, src, toks):
+    "`double_quotes` says what `\"abc\"` reads as: a string (SWI-Prolog 7's default), codes, chars or an atom."
+    def __init__(self, src, toks, double_quotes='string'):
         self.src, self.toks, self.i = src, toks, 0
         self.varmap = {}
+        self.double_quotes = double_quotes
 
     def peek(self): return self.toks[self.i]
     def next(self):
@@ -253,7 +258,13 @@ class Parser:
         k = t.kind
         if k == 'num': return t.val, 0
         if k == 'var': return self.var(t.val), 0
-        if k == 'str': return mklist([ord(ch) for ch in t.val]), 0  # ISO double_quotes=codes (SWI back_quotes=codes)
+        if k == 'str':
+            dq = self.double_quotes
+            if dq == 'codes': return mklist([ord(ch) for ch in t.val]), 0
+            if dq == 'chars': return mklist([Atom(ch) for ch in t.val]), 0
+            if dq == 'atom': return Atom(t.val), 0
+            return String(t.val), 0
+        if k == 'bq': return mklist([ord(ch) for ch in t.val]), 0  # `abc` is codes, as SWI's back_quotes=codes
         if k == 'punct':
             if t.val == '(':
                 x = self.parse(1200)[0]; self.expect(')')
@@ -289,7 +300,9 @@ class Parser:
         nt = self.peek()
         if nt.kind == 'punct' and nt.val == '(' and not nt.layout:
             self.i += 1
-            return Struct(name, self.args()), 0
+            args = self.args()
+            if name == '[|]' and len(args) == 2: name = '.'  # '[|]'(H, T) is a list cell, as in SWI-Prolog 7
+            return Struct(name, args), 0
         if can_be_op and name == '-' and nt.kind == 'num' and not nt.layout:
             self.i += 1
             return -nt.val, 0
@@ -320,7 +333,7 @@ def _tok_text(src, t):
     "Source text of token `t`, as written (quoted text keeps its quotes)."
     def stop(*a): raise ValueError
     try:
-        if t.kind in ('qatom', 'str'): return src[t.pos:_quoted(src, t.pos, stop)[0]]
+        if t.kind in ('qatom', 'str', 'bq'): return src[t.pos:_quoted(src, t.pos, stop)[0]]
         if t.kind == 'num': return src[t.pos:_number(src, t.pos, stop)[0]]
     except ValueError: return src[t.pos:t.pos + 20]
     return t.val
@@ -375,7 +388,20 @@ def read_program(src):
         start = p.peek().pos
         try: out.append(p.clause())
         except PlogicError as e: raise _locate(e, src, start) from None
+        dq = _double_quotes_directive(out[-1].term)
+        if dq: p.double_quotes = dq  # for the rest of this text, as SWI scopes the flag to the file
     return out
+
+
+def _double_quotes_directive(t):
+    "The value `t` sets if it is `:- set_prolog_flag(double_quotes, V)` with a valid `V`, else None."
+    t = deref(t)
+    if not (type(t) is Struct and t.name == ':-' and len(t.args) == 1): return None
+    d = deref(t.args[0])
+    if not (type(d) is Struct and d.name == 'set_prolog_flag' and len(d.args) == 2): return None
+    k, v = deref(d.args[0]), deref(d.args[1])
+    if k is Atom('double_quotes') and type(v) is Atom and v.name in DOUBLE_QUOTES: return v.name
+    return None
 
 
 def read_term(src, varmap=None):

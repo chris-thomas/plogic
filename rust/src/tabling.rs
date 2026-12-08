@@ -22,6 +22,7 @@ pub enum VK {
     F(u64),
     I(i64),
     B(BigInt),
+    T(Rc<str>),
 }
 
 /// A key equal for two terms exactly when they are variants (equal up to renaming variables).
@@ -44,6 +45,7 @@ pub fn variant_key(store: &Store, t: &Term) -> Vec<VK> {
             Term::Float(f) => out.push(VK::F(if f.is_nan() { f64::NAN.to_bits() } else { f.to_bits() })),
             Term::Int(i) => out.push(VK::I(i)),
             Term::Big(b) => out.push(VK::B((*b).clone())),
+            Term::Str(s) => out.push(VK::T(s.clone())),
         }
     }
     out

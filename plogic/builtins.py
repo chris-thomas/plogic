@@ -6,8 +6,8 @@ A deterministic builtin is `fn(m, args) -> bool`, where `m` is the running
 and a `next_state` other than `None` leaves a choicepoint that calls `fn` again.
 """
 import math
-from .terms import Atom, Var, Struct, NIL, mklist, list_items, deref, indicator, int_str
-from .store import compare, sort_key, is_ground
+from .terms import Atom, String, Var, Struct, NIL, mklist, list_items, deref, indicator, int_str, copy_term
+from .store import compare, sort_key, is_ground, term_vars
 from .errors import PlogicError
 from .writer import fmt_float
 
@@ -31,9 +31,11 @@ def inst_error(msg='argument is not sufficiently instantiated'):
 
 
 def type_error(kind, culprit):
+    "A type error. `culprit` is a term, or plain text (a `str` that is not a `String`) for a culprit with no term, such as `foo/0`."
     from .writer import fmt
-    c = fmt(culprit) if not isinstance(culprit, str) else culprit
-    formal = None if isinstance(culprit, str) else Struct('type_error', (Atom(kind), culprit))
+    text = type(culprit) is str
+    c = culprit if text else fmt(culprit)
+    formal = None if text else Struct('type_error', (Atom(kind), culprit))
     return PlogicError('type_error', f'expected {kind}, found `{c}`', formal, expected=kind, culprit=c)
 
 
@@ -231,6 +233,9 @@ def eval_arith(t):
         elif tx is Atom:
             if x.name == '[]' : raise type_error('evaluable', '[]/0')
             raise type_error('evaluable', f'{x.name}/0')
+        elif tx is String:  # "a" evaluates to its code, as in SWI-Prolog
+            if len(x) != 1: raise type_error('character', x)
+            vals.append(ord(x))
         else: raise type_error('evaluable', x)
     return vals[0]
 
@@ -288,8 +293,9 @@ _TYPES = {
     'var': lambda t: type(t) is Var, 'nonvar': lambda t: type(t) is not Var,
     'atom': lambda t: type(t) is Atom, 'number': lambda t: type(t) in (int, float),
     'integer': lambda t: type(t) is int, 'float': lambda t: type(t) is float,
-    'atomic': lambda t: type(t) in (Atom, int, float), 'compound': lambda t: type(t) is Struct,
-    'is_list': _proper_list, 'ground': is_ground,
+    'atomic': lambda t: type(t) in (Atom, String, int, float), 'compound': lambda t: type(t) is Struct,
+    'is_list': _proper_list, 'ground': is_ground, 'string': lambda t: type(t) is String,
+    'callable': lambda t: type(t) in (Atom, Struct),
 }
 for _n, _f in _TYPES.items():
     DET[(_n, 1)] = (lambda f: lambda m, a: f(deref(a[0])))(_f)
@@ -299,7 +305,8 @@ for _n, _f in _TYPES.items():
 
 def text_of(t, what='atomic'):
     t = deref(t)
-    if type(t) is Atom: return t.name
+    if type(t) is String: return str(t)
+    if type(t) is Atom: return '' if t is NIL else t.name  # `[]` is empty text, as in SWI-Prolog 7
     if type(t) is int: return int_str(t)
     if type(t) is float: return fmt_float(t)
     if type(t) is Var: raise inst_error()
@@ -333,7 +340,9 @@ def _text_list(t, kind=None):
     """Text from a list of codes or of one-char atoms (SWI accepts either, whatever `kind`); None if partial.
 
     A list that mixes codes and chars, or holds anything else, is a `type_error(character_code, X)`.
+    A string stands for its text, as SWI-Prolog takes `"ab"` wherever it takes a code list.
     """
+    if type(deref(t)) is String: return str(deref(t))
     items, tail = list_items(t)
     if type(tail) is Var: return None
     if tail is not NIL: raise type_error('list', t)
@@ -364,6 +373,7 @@ def _atom_to_list(kind):
         t = deref(a[0])
         if type(t) is not Var:
             s = text_of(t)
+            if type(deref(a[1])) is String: return s == deref(a[1])  # SWI compares the texts: atom_codes(abc, "abc")
             tail = list_items(a[1])[1]
             if type(tail) is not Var and tail is not NIL: raise type_error('list', deref(a[1]))
             return m.unify(a[1], mklist([Atom(c) for c in s] if kind == 'chars' else [ord(c) for c in s]))
@@ -388,12 +398,12 @@ def _atom_length(m, a):
 @det('atom_number', 2)
 def _atom_number(m, a):
     t, n = deref(a[0]), deref(a[1])
-    if type(t) is not Atom and type(n) in (int, float): return m.unify(t, Atom(text_of(n)))  # atom_number(12, 12) fails, as SWI
+    if type(t) not in (Atom, String) and type(n) in (int, float): return m.unify(t, Atom(text_of(n)))  # atom_number(12, 12) fails, as SWI
     if type(t) is Var:
         if type(n) is Var: raise inst_error()
         raise type_error('number', n)
-    if type(t) is not Atom: raise type_error('atom', t)
-    v = parse_number(t.name)
+    if type(t) not in (Atom, String): raise type_error('atom', t)
+    v = parse_number(text_of(t))
     return v is not None and m.unify(a[1], v)
 
 
@@ -499,7 +509,7 @@ def _length(m, a, state):
         items, tail = list_items(a[0])
         n = _int_or_var(a[1])
         if tail is NIL: return m.unify(n, len(items)), None
-        if type(tail) is not Var: return False, None
+        if type(tail) is not Var: raise type_error('list', deref(a[0]))  # length(a, N), length("ab", N), as SWI
         if type(n) is int:
             if n < len(items): return False, None
             return m.unify(tail, mklist([Var() for _ in range(n - len(items))])), None
@@ -526,3 +536,124 @@ def _sort(m, a):
     for x in sorted(_sortable(a[0]), key=sort_key):
         if not out or compare(out[-1], x) != 0: out.append(x)
     return m.unify(a[1], mklist(out))
+
+
+@det('keysort', 2)
+def _keysort(m, a):
+    "Sort `K-V` pairs by key, stably (pairs with equal keys keep their order)."
+    items = [deref(x) for x in _sortable(a[0])]
+    for x in items:
+        if type(x) is Var: raise inst_error()
+        if not (type(x) is Struct and x.name == '-' and len(x.args) == 2): raise type_error('pair', x)
+    return m.unify(a[1], mklist(sorted(items, key=lambda x: sort_key(x.args[0]))))
+
+
+_ORDERS = {'@<': (False, True), '@=<': (False, False), '@>': (True, True), '@>=': (True, False)}  # descending, drop duplicates
+
+
+@det('sort', 4)
+def _sort4(m, a):
+    "sort(+Key, +Order, +List, -Sorted): stable; Key 0 sorts on whole elements, N on their Nth argument; `@<` and `@>` drop duplicate keys."
+    k, o = deref(a[0]), deref(a[1])  # checked in SWI-Prolog's order: Key, Order, then List
+    if type(k) is Var: raise inst_error()
+    if type(k) not in (int, Atom): raise type_error('sort_key' if type(k) is float else 'integer', k)
+    if type(k) is int and k < 0: raise domain_error('not_less_than_one', k)  # SWI's wording, though 0 is allowed
+    if type(o) is Var: raise inst_error()
+    if type(o) is not Atom: raise type_error('atom', o)
+    if o.name not in _ORDERS: raise domain_error('order', o)
+    desc, dedup = _ORDERS[o.name]
+    items = [deref(x) for x in _sortable(a[2])]
+    if type(k) is Atom:  # a dict key in SWI-Prolog; plogic has no dicts
+        if items: raise inst_error() if type(items[0]) is Var else type_error('dict', items[0])
+        return m.unify(a[3], NIL)
+    def key(x):
+        if k == 0: return x
+        if type(x) is Var: raise inst_error()
+        if type(x) is not Struct: raise type_error('compound', x)
+        if k > len(x.args): raise _no_arg(k, x)
+        return x.args[k - 1]
+    keyed = [(key(x), x) for x in items]
+    keyed.sort(key=lambda p: sort_key(p[0]), reverse=desc)  # stable either way
+    out = []
+    for kx, x in keyed:
+        if not (dedup and out and compare(out[-1][0], kx) == 0): out.append((kx, x))
+    return m.unify(a[3], mklist([x for _, x in out]))
+
+
+def _no_arg(k, x):
+    from .writer import fmt
+    return PlogicError('existence_error', f'`{fmt(x)}` has no argument {k}', Struct('existence_error', (Atom('argument'), k, x)))
+
+
+# ---------- terms ----------
+
+MAX_ARITY = 1 << 24  # a bigger functor/3 arity is a resource_error, not an out-of-memory crash
+
+
+def _name(t):
+    "The name of compound `t`; a list cell is `'[|]'`, as in SWI-Prolog 7."
+    return '[|]' if t.name == '.' and len(t.args) == 2 else t.name
+
+
+def _build(name, args):
+    "The compound `name(args...)`; `'[|]'(H, T)` is a list cell."
+    return Struct('.' if name == '[|]' and len(args) == 2 else name, tuple(args))
+
+
+@det('functor', 3)
+def _functor(m, a):
+    t = deref(a[0])
+    if type(t) is Struct: return m.unify(a[1], Atom(_name(t))) and m.unify(a[2], len(t.args))
+    if type(t) is not Var: return m.unify(a[1], t) and m.unify(a[2], 0)
+    name, n = deref(a[1]), deref(a[2])  # checked in SWI-Prolog's order
+    if type(name) is Struct: raise type_error('atomic', name)
+    if type(name) is Var or type(n) is Var: raise inst_error()
+    if type(n) is not int: raise type_error('integer', n)
+    if n < 0: raise domain_error('not_less_than_zero', n)
+    if n == 0: return m.unify(t, name)
+    if type(name) is not Atom: raise type_error('atom', name)
+    if n > MAX_ARITY: raise PlogicError('resource_error', f'functor/3: arity {n} is too big')
+    return m.unify(t, _build(name.name, [Var() for _ in range(n)]))
+
+
+@nondet('arg', 3)
+def _arg(m, a, state):
+    "arg(?N, +Term, ?Arg): the Nth argument, or each argument in turn when N is unbound."
+    if state is None:
+        n, t = deref(a[0]), deref(a[1])
+        if type(t) is Var: raise inst_error()
+        if type(n) not in (Var, int): raise type_error('integer', n)
+        if type(t) is not Struct: raise type_error('compound', t)
+        if type(n) is int:
+            if n < 0: raise domain_error('not_less_than_zero', n)
+            return 1 <= n <= len(t.args) and m.unify(a[2], t.args[n - 1]), None
+        state = (t, 1)
+    t, i = state
+    while i <= len(t.args):
+        mark = len(m.trail)
+        if m.unify(a[0], i) and m.unify(a[2], t.args[i - 1]): return True, ((t, i + 1) if i < len(t.args) else None)
+        m.trail.undo(mark)
+        i += 1
+    return False, None
+
+
+@det('=..', 2)
+def _univ(m, a):
+    t = deref(a[0])
+    if type(t) is Struct: return m.unify(a[1], mklist([Atom(_name(t)), *t.args]))
+    if type(t) is not Var: return m.unify(a[1], mklist([t]))
+    items, tail = list_items(a[1])
+    if type(tail) is Var: raise inst_error()
+    if tail is not NIL: raise type_error('list', deref(a[1]))
+    if not items: raise domain_error('non_empty_list', NIL)
+    h = deref(items[0])
+    if type(h) is Var: raise inst_error()
+    if len(items) == 1:
+        if type(h) is Struct: raise type_error('atomic', h)
+        return m.unify(t, h)
+    if type(h) is not Atom: raise type_error('atom', h)
+    return m.unify(t, _build(h.name, items[1:]))
+
+
+DET[('copy_term', 2)] = lambda m, a: m.unify(a[1], copy_term(a[0]))
+DET[('term_variables', 2)] = lambda m, a: m.unify(a[1], mklist(term_vars(a[0])))

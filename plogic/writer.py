@@ -8,10 +8,10 @@ Unbound variables print as `_`.
 """
 import math
 from decimal import Decimal
-from .terms import Atom, Var, Struct, deref, int_str
+from .terms import Atom, String, Var, Struct, deref, int_str
 from .reader import OPS_INFIX, OPS_PREFIX, SYMBOL_CHARS, is_solo
 
-__all__ = ['fmt', 'fmt_atom', 'fmt_float']
+__all__ = ['fmt', 'fmt_atom', 'fmt_float', 'fmt_string']
 
 SOLO = {'[]', '!', ';', '{}'}
 _ESC = {'\\': '\\\\', "'": "\\'", '\n': '\\n', '\t': '\\t', '\r': '\\r', '\0': '\\0\\', '\a': '\\a',
@@ -26,9 +26,12 @@ def _plain(name):
     return all(c in SYMBOL_CHARS for c in name) and not name.startswith('/*') and name != '.'
 
 
-def _esc(c):
+_SESC = {**_ESC, "'": "'", '"': '\\"'}  # in a string, `"` is escaped and `'` is not
+
+
+def _esc(c, table=_ESC):
     "Escape for one char in a quoted atom, as SWI-Prolog writes it: `\\n`, `\\0\\`, `\\x1B\\` (other controls)."
-    e = _ESC.get(c)
+    e = table.get(c)
     if e is not None: return e
     o = ord(c)
     if o < 32 or 127 <= o < 160: return f'\\x{o:X}\\'
@@ -38,6 +41,12 @@ def _esc(c):
 def fmt_atom(name, quoted=True):
     if not quoted or _plain(name): return name
     return "'" + ''.join(map(_esc, name)) + "'"
+
+
+def fmt_string(s, quoted=True):
+    "A string's text: as written (`write`), or in double quotes with escapes (`writeq`)."
+    if not quoted: return str(s)
+    return '"' + ''.join(_esc(c, _SESC) for c in s) + '"'
 
 
 def fmt_float(x):
@@ -89,6 +98,7 @@ class _W:
         if tt is Var: return self.emit(t.name if self.varnames and t.name else '_')
         if tt is int: return self.emit(int_str(t))
         if tt is float: return self.emit(fmt_float(t))
+        if tt is String: return self.emit(fmt_string(t, self.quoted))
         if tt is Atom:
             if oparg and _is_op_atom(t): return self.paren(lambda: self.atom(t))
             return self.atom(t)

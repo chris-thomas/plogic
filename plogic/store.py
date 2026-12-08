@@ -8,7 +8,7 @@ True
 """
 import math
 from functools import cmp_to_key
-from .terms import Atom, Var, Struct, deref
+from .terms import Atom, String, Var, Struct, deref
 
 __all__ = ['Trail', 'unify', 'compare', 'sort_key', 'is_ground', 'term_vars']
 
@@ -53,12 +53,18 @@ def _rank(t):
     tt = type(t)
     if tt is Var: return 0
     if tt is int or tt is float: return 1
-    if tt is Atom: return 3
-    return 4
+    if tt is String: return 3  # strings sort before atoms, as in SWI-Prolog
+    if tt is Atom: return 4
+    return 5
+
+
+def _cname(name, n):
+    "A compound's name for ordering: a list cell is `'[|]'`, as in SWI-Prolog 7."
+    return '[|]' if name == '.' and n == 2 else name
 
 
 def compare(a, b):
-    "Standard order: Var < Number < Atom < Compound. Returns -1, 0 or 1."
+    "Standard order: Var < Number < String < Atom < Compound, as SWI-Prolog orders them. Returns -1, 0 or 1."
     stack = [(a, b)]
     while stack:
         a, b = stack.pop()
@@ -78,10 +84,15 @@ def compare(a, b):
                 sa, sb = math.copysign(1.0, a), math.copysign(1.0, b)
                 if sa != sb: return -1 if sa < sb else 1
             continue
-        if ra == 3: return -1 if a.name < b.name else 1
+        if ra == 3:
+            if a != b: return -1 if a < b else 1
+            continue
+        if ra == 4: return -1 if a.name < b.name else 1
         la, lb = len(a.args), len(b.args)
         if la != lb: return -1 if la < lb else 1
-        if a.name != b.name: return -1 if a.name < b.name else 1
+        if a.name != b.name:
+            na, nb = _cname(a.name, la), _cname(b.name, lb)
+            return -1 if na < nb else 1
         stack.extend(zip(reversed(a.args), reversed(b.args)))
     return 0
 

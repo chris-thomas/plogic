@@ -584,14 +584,14 @@ name = "pl_string_codes"
 modes = ["prolog"]
 program = ''
 query = 'X = "abc", Y = ""'
-expect = { status = "ok", solutions = [ { X = "[97,98,99]", Y = "[]" } ] }
+expect = { status = "ok", solutions = [ { X = "\"abc\"", Y = "\"\"" } ] }
 
 [[case]]
 name = "pl_string_escapes"
 modes = ["prolog"]
 program = ''
 query = '''X = "a\nb", Y = "say ""hi"""'''
-expect = { status = "ok", solutions = [ { X = "[97,10,98]", Y = "[115,97,121,32,34,104,105,34]" } ] }
+expect = { status = "ok", solutions = [ { X = "\"a\\nb\"", Y = "\"say \\\"hi\\\"\"" } ] }
 
 [[case]]
 name = "pl_backquoted_codes"
@@ -610,12 +610,196 @@ numbers([], []).
 numbers([C|T], Ns) :- (C >= 0'0, C =< 0'9) -> digits([C|T], Ds, R), number_codes(N, Ds), Ns = [N|Ns1], numbers(R, Ns1) ; numbers(T, Ns).
 total(S, Sum) :- numbers(S, Ns), sum_list(Ns, Sum).
 '''
-query = 'total("12 apples, 30 pears\n7 figs", S)'
+query = 'total(`12 apples, 30 pears\n7 figs`, S)'
 expect = { status = "ok", solutions = [ { S = "49" } ] }
 
 [[case]]
 name = "pl_string_atom_codes"
 modes = ["prolog"]
 program = ''
-query = 'atom_codes(A, "hi"), append("ab", "cd", L), atom_codes(B, L)'
+query = 'atom_codes(A, `hi`), append(`ab`, `cd`, L), atom_codes(B, L)'
 expect = { status = "ok", solutions = [ { A = "hi", L = "[97,98,99,100]", B = "abcd" } ] }
+
+# ---------- AoC library: strings, lists, pairs, aggregate_all, yall, assoc ----------
+
+[[case]]
+name = "pl_aoc_split_numbers"
+modes = ["prolog"]
+program = ""
+query = "split_string(\"3 4\\n10 2\", \"\\n\", \"\", Ls), maplist([L,P]>>(split_string(L, \" \", \"\", Ws), maplist([W,N]>>number_string(N, W), Ws, P)), Ls, Ps)"
+expect = { status = "ok", solutions = [ { Ls = "[\"3 4\",\"10 2\"]", Ps = "[[3,4],[10,2]]" } ] }
+
+[[case]]
+name = "pl_aoc_string_lines"
+modes = ["prolog"]
+program = ""
+query = "string_lines(\"a\\nbc\\n\", Ls), maplist(string_length, Ls, Ns)"
+expect = { status = "ok", solutions = [ { Ls = "[\"a\",\"bc\"]", Ns = "[1,2]" } ] }
+
+[[case]]
+name = "pl_aoc_sub_string_find"
+modes = ["prolog"]
+program = ""
+query = "findall(B, sub_string(\"abcabc\", B, _, _, \"bc\"), Bs)"
+expect = { status = "ok", solutions = [ { Bs = "[1,4]" } ] }
+
+[[case]]
+name = "pl_aoc_string_code_enum"
+modes = ["prolog"]
+program = ""
+query = "findall(I-C, string_code(I, \"ab\", C), L)"
+expect = { status = "ok", solutions = [ { L = "[1-97,2-98]" } ] }
+
+[[case]]
+name = "pl_aoc_format_string"
+modes = ["prolog"]
+program = ""
+query = "format(string(S), \"~w-~a~t~10|~d\", [f(x), b, 42]), string(S)"
+expect = { status = "ok", solutions = [ { S = "\"f(x)-b    42\"" } ] }
+
+[[case]]
+name = "pl_aoc_sort4_keys"
+modes = ["prolog"]
+program = ""
+query = "sort(2, @>=, [p(a,3), p(b,1), p(c,3)], L), sort(0, @<, [c,a,b,a], U)"
+expect = { status = "ok", solutions = [ { L = "[p(a,3),p(c,3),p(b,1)]", U = "[a,b,c]" } ] }
+
+[[case]]
+name = "pl_aoc_keysort_stable"
+modes = ["prolog"]
+program = ""
+query = "keysort([b-1, a-2, b-0, a-1], L), pairs_values(L, Vs)"
+expect = { status = "ok", solutions = [ { L = "[a-2,a-1,b-1,b-0]", Vs = "[2,1,1,0]" } ] }
+
+[[case]]
+name = "pl_aoc_pairs"
+modes = ["prolog"]
+program = ""
+query = "pairs_keys_values(Ps, [a,b], [1,2]), transpose_pairs(Ps, T)"
+expect = { status = "ok", solutions = [ { Ps = "[a-1,b-2]", T = "[1-a,2-b]" } ] }
+
+[[case]]
+name = "pl_aoc_clumped"
+modes = ["prolog"]
+program = ""
+query = "msort([b,a,b,c,b], S), clumped(S, C)"
+expect = { status = "ok", solutions = [ { S = "[a,b,b,b,c]", C = "[a-1,b-3,c-1]" } ] }
+
+[[case]]
+name = "pl_aoc_numlist_sum"
+modes = ["prolog"]
+program = ""
+query = "numlist(1, 100, L), sumlist(L, S), max_list(L, M), last(L, Z)"
+expect = { status = "ok", solutions = [ { L = "[1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22,23,24,25,26,27,28,29,30,31,32,33,34,35,36,37,38,39,40,41,42,43,44,45,46,47,48,49,50,51,52,53,54,55,56,57,58,59,60,61,62,63,64,65,66,67,68,69,70,71,72,73,74,75,76,77,78,79,80,81,82,83,84,85,86,87,88,89,90,91,92,93,94,95,96,97,98,99,100]", S = "5050", M = "100", Z = "100" } ] }
+
+[[case]]
+name = "pl_aoc_aggregate"
+modes = ["prolog"]
+program = "v(a, 3).\nv(b, 7).\nv(c, 7).\n"
+query = "aggregate_all(count, v(_, _), C), aggregate_all(sum(X), v(_, X), S), aggregate_all(max(X, K), v(K, X), M), aggregate_all(bag(K), v(K, _), B)"
+expect = { status = "ok", solutions = [ { C = "3", S = "17", M = "max(7,b)", B = "[a,b,c]" } ] }
+
+[[case]]
+name = "pl_aoc_aggregate_empty"
+modes = ["prolog"]
+program = ""
+query = "aggregate_all(count, fail, C), aggregate_all(sum(X), member(X, []), S), aggregate_all(bag(X), fail, B)"
+expect = { status = "ok", solutions = [ { C = "0", S = "0", B = "[]" } ] }
+
+[[case]]
+name = "pl_aoc_aggregate_max_none"
+modes = ["prolog"]
+program = ""
+query = "aggregate_all(max(X), member(X, []), M)"
+expect = { status = "ok", solutions = [] }
+
+[[case]]
+name = "pl_aoc_partition"
+modes = ["prolog"]
+program = ""
+query = "partition([X]>>(X mod 2 =:= 0), [1,2,3,4,5], E, O)"
+expect = { status = "ok", solutions = [ { E = "[2,4]", O = "[1,3,5]" } ] }
+
+[[case]]
+name = "pl_aoc_yall_free"
+modes = ["prolog"]
+program = ""
+query = "N = 10, maplist([X,Y]>>(Y is X + N), [1,2], L1), maplist({M}/[X]>>(X = M), [z, z])"
+expect = { status = "ok", solutions = [ { N = "10", L1 = "[11,12]", M = "z" } ] }
+
+[[case]]
+name = "pl_aoc_yall_local"
+modes = ["prolog"]
+program = ""
+query = "maplist([X]>>(Y = X), [1, 2])"
+expect = { status = "ok", solutions = [ {  } ] }
+
+[[case]]
+name = "pl_aoc_foldl_lambda"
+modes = ["prolog"]
+program = ""
+query = "foldl([X,A0,A]>>(A is max(A0, X)), [3,9,2], 0, M)"
+expect = { status = "ok", solutions = [ { M = "9" } ] }
+
+[[case]]
+name = "pl_aoc_assoc"
+modes = ["prolog"]
+program = ""
+query = "list_to_assoc([b-2, a-1], A0), put_assoc(c, A0, 3, A1), get_assoc(b, A1, V), assoc_to_keys(A1, Ks), assoc_to_list(A1, L)"
+expect = { status = "ok", solutions = [ { A0 = "t(b,2,<,t(a,1,-,t,t),t)", A1 = "t(b,2,-,t(a,1,-,t,t),t(c,3,-,t,t))", V = "2", Ks = "[a,b,c]", L = "[a-1,b-2,c-3]" } ] }
+
+[[case]]
+name = "pl_aoc_assoc_tree"
+modes = ["prolog"]
+program = ""
+query = "foldl([K,T0,T]>>put_assoc(K, T0, x, T), [1,2,3,4,5], t, A)"
+expect = { status = "ok", solutions = [ { A = "t(2,x,>,t(1,x,-,t,t),t(4,x,-,t(3,x,-,t,t),t(5,x,-,t,t)))" } ] }
+
+[[case]]
+name = "pl_aoc_assoc_queue"
+modes = ["prolog"]
+program = ""
+query = "list_to_assoc([5-e, 1-a, 3-c], A0), del_min_assoc(A0, K, V, A), assoc_to_keys(A, Ks)"
+expect = { status = "ok", solutions = [ { A0 = "t(3,c,-,t(1,a,-,t,t),t(5,e,-,t,t))", K = "1", V = "a", A = "t(3,c,>,t,t(5,e,-,t,t))", Ks = "[3,5]" } ] }
+
+[[case]]
+name = "pl_aoc_functor_univ"
+modes = ["prolog"]
+program = ""
+query = "functor(T, p, 2), T =.. [_|As], length(As, N), [a] =.. L, functor([a], F, Ar)"
+expect = { status = "ok", solutions = [ { T = "p(_,_)", As = "[_,_]", N = "2", L = "['[|]',a,[]]", F = "'[|]'", Ar = "2" } ] }
+
+[[case]]
+name = "pl_aoc_arg_enum"
+modes = ["prolog"]
+program = ""
+query = "findall(N-A, arg(N, f(x, y), A), L)"
+expect = { status = "ok", solutions = [ { L = "[1-x,2-y]" } ] }
+
+[[case]]
+name = "pl_aoc_copy_term"
+modes = ["prolog"]
+program = ""
+query = "copy_term(f(X, Y, X), C), C = f(1, 2, Z)"
+expect = { status = "ok", solutions = [ { C = "f(1,2,1)", Z = "1" } ] }
+
+[[case]]
+name = "pl_aoc_list_to_set"
+modes = ["prolog"]
+program = ""
+query = "list_to_set([a, b, a, 1, 1.0, b], S)"
+expect = { status = "ok", solutions = [ { S = "[a,b,1,1.0]" } ] }
+
+[[case]]
+name = "pl_aoc_ordsets"
+modes = ["prolog"]
+program = ""
+query = "list_to_ord_set([c,a,b,a], S), ord_union(S, [d], U), ord_subtract(U, [a], D), ord_memberchk(b, D)"
+expect = { status = "ok", solutions = [ { S = "[a,b,c]", U = "[a,b,c,d]", D = "[b,c,d]" } ] }
+
+[[case]]
+name = "pl_aoc_forall_once"
+modes = ["prolog"]
+program = ""
+query = "forall(member(X, [1,2,3]), X > 0), once(member(Y, [a, b])), ignore(fail)"
+expect = { status = "ok", solutions = [ { Y = "a" } ] }

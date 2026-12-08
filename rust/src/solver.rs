@@ -22,6 +22,7 @@ pub enum Key {
     Int(i64),
     Big(BigInt),
     Float(u64),
+    Str(Rc<str>),
     Fun(Atom, usize),
 }
 
@@ -33,6 +34,7 @@ pub fn arg_key(t: &Term) -> Option<Key> {
         Term::Big(b) => Key::Big((**b).clone()),
         // as Python: 0.0 and -0.0 share a key, and so does every NaN
         Term::Float(f) => Key::Float(if *f == 0.0 { 0 } else if f.is_nan() { f64::NAN.to_bits() } else { f.to_bits() }),
+        Term::Str(s) => Key::Str(s.clone()),
         Term::Cmp(c) => Key::Fun(c.name, c.args.len()),
     })
 }
@@ -262,6 +264,11 @@ pub trait PyCall {
     fn call(&self, m: &mut Machine, idx: usize, args: &[Term], state: Option<State>) -> Res<(bool, Option<State>)>;
 }
 
+thread_local! {
+    /// Polled during long runs; returning true stops the run. The Python bindings set it to check for Ctrl-C.
+    pub static INTERRUPT: RefCell<Option<Box<dyn Fn() -> bool>>> = RefCell::new(None);
+}
+
 fn limit(cat: &str, msg: String) -> PlError {
     let mut e = PlError::new(cat, msg);
     e.limit = true;
@@ -302,6 +309,19 @@ impl Machine {
             return;
         }
         tr.push(TraceEv::Port { port, depth: level, goal: text });
+    }
+
+    /// Count one inference: a `step_limit` past `max_steps`, and every 65536 steps an
+    /// `interrupted` limit if the `INTERRUPT` hook says so.
+    fn tick(&mut self) -> Res<()> {
+        self.steps += 1;
+        if self.steps > self.max_steps {
+            return Err(self.step_limit());
+        }
+        if self.steps & 0xFFFF == 0 && INTERRUPT.with(|h| h.borrow().as_ref().is_some_and(|f| f())) {
+            return Err(limit("interrupted", "interrupted".into()));
+        }
+        Ok(())
     }
 
     fn step_limit(&self) -> PlError {
@@ -460,10 +480,7 @@ impl Machine {
             match cp {
                 CP::Goals { next, .. } => return Ok(next),
                 CP::Clauses { goal, pred, seq, j, n, next, level, .. } => {
-                    self.steps += 1;
-                    if self.steps > self.max_steps {
-                        return Err(self.step_limit());
-                    }
+                    self.tick()?;
                     if self.trace.is_some() {
                         self.event("redo", &goal, level);
                     }
@@ -473,10 +490,7 @@ impl Machine {
                     }
                 }
                 CP::Redo { f, goal, state, next, level, .. } => {
-                    self.steps += 1;
-                    if self.steps > self.max_steps {
-                        return Err(self.step_limit());
-                    }
+                    self.tick()?;
                     if self.trace.is_some() {
                         self.event("redo", &goal, level);
                     }
@@ -605,19 +619,13 @@ impl Machine {
                     continue;
                 }
                 Goal::Fail => {
-                    self.steps += 1;
-                    if self.steps > self.max_steps {
-                        return Err(self.step_limit());
-                    }
+                    self.tick()?;
                     cur = Next::Fail;
                     continue;
                 }
                 Goal::T(t) => t.clone(),
             };
-            self.steps += 1;
-            if self.steps > self.max_steps {
-                return Err(self.step_limit());
-            }
+            self.tick()?;
             if depth > self.max_depth {
                 return Err(limit("depth_limit", format!("depth limit exceeded ({} pending goals); possibly infinite or left recursion", self.max_depth)));
             }

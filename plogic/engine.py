@@ -9,9 +9,9 @@
 import json, inspect, os
 from dataclasses import dataclass, field
 from importlib.resources import files
-from .terms import Atom, Var, Struct, NIL, mklist, list_items, deref, resolve, indicator
+from .terms import Atom, String, Var, Struct, NIL, mklist, list_items, deref, resolve, indicator
 from .store import unify
-from .reader import read_program, read_term
+from .reader import read_program, read_term, DOUBLE_QUOTES
 from .writer import fmt
 from .errors import PlogicError, LimitExceeded
 from .solver import compile_clause, Machine, CONTROL, Pred
@@ -20,7 +20,7 @@ from . import database, text  # registers their builtins
 from .database import declare_dynamic
 from .tabling import table_keys, tabled_name, wrapper_clause
 
-__all__ = ['Engine', 'Result', 'check', 'QueryError', 'to_python', 'from_python']
+__all__ = ['Engine', 'Result', 'check', 'QueryError', 'to_python', 'from_python', 'to_term']
 
 DEFAULTS = dict(max_steps=1_000_000, max_depth=100_000, max_trace_events=10_000)
 
@@ -69,7 +69,7 @@ def _key(head): return (head.name, len(head.args)) if isinstance(head, Struct) e
 
 
 def to_python(t):
-    "Convert a term for a Python predicate: atom->str, number->number, proper list->list, others unchanged."
+    "Convert a term for a Python predicate: atom->str, number->number, proper list->list, others unchanged (a string is a `String`, a `str`)."
     t = deref(t)
     if type(t) is Atom: return [] if t is NIL else t.name
     if type(t) is Struct and t.name == '.' and len(t.args) == 2:
@@ -79,11 +79,23 @@ def to_python(t):
 
 
 def from_python(x):
-    "Convert a Python value back to a term (str->atom, list/tuple->list)."
+    "Convert a Python value back to a term (str->atom, `String`->string, list/tuple->list)."
     if isinstance(x, bool): raise TypeError('booleans are not Prolog terms')
+    if type(x) is String: return x
     if isinstance(x, str): return Atom(x)
     if isinstance(x, (int, float, Atom, Var, Struct)): return x
     if isinstance(x, (list, tuple)): return mklist([from_python(v) for v in x])
+    raise TypeError(f'cannot convert {type(x).__name__} to a Prolog term')
+
+
+def to_term(x):
+    """Convert Python data to a term: a `str` becomes a string, a list or tuple a list, a dict a list of
+    `Key-Value` pairs; numbers and terms (`Atom`, `String`, `Struct`, `Var`) are unchanged."""
+    if isinstance(x, bool): raise TypeError('booleans are not Prolog terms')
+    if isinstance(x, (int, float, Atom, String, Var, Struct)): return x
+    if isinstance(x, str): return String(x)
+    if isinstance(x, (list, tuple)): return mklist([to_term(v) for v in x])
+    if isinstance(x, dict): return mklist([Struct('-', (to_term(k), to_term(v))) for k, v in x.items()])
     raise TypeError(f'cannot convert {type(x).__name__} to a Prolog term')
 
 
@@ -157,14 +169,15 @@ class Engine:
         return Result('ok')
 
     def _directive(self, d, c):
-        "Run a supported directive: `dynamic`, `discontiguous`, or `set_prolog_flag(double_quotes, codes)` (`table`: see `_add_prolog`)."
+        "Run a supported directive: `dynamic`, `discontiguous`, or `set_prolog_flag(double_quotes, V)` (the reader applies it; `table`: see `_add_prolog`)."
         d = deref(d)
         name, n = (d.name, len(d.args)) if type(d) is Struct else (getattr(d, 'name', None), 0)
         if name == 'dynamic' and n == 1: return declare_dynamic(self, d.args[0], c.line)
         if name == 'discontiguous' and n == 1: return
-        if name == 'set_prolog_flag' and n == 2 and fmt(d.args[0]) == 'double_quotes' and fmt(d.args[1]) == 'codes': return
+        if name == 'set_prolog_flag' and n == 2 and fmt(d.args[0]) == 'double_quotes' and fmt(d.args[1]) in DOUBLE_QUOTES: return
         raise PlogicError('unsupported_construct', f'line {c.line}: `{c.text}` is a directive plogic does not run; supported '
-                          'directives are `table`, `dynamic`, `discontiguous` and `set_prolog_flag(double_quotes, codes)`', line=c.line)
+                          'directives are `table`, `dynamic`, `discontiguous` and `set_prolog_flag(double_quotes, codes)` '
+                          '(or `chars`, `atom`, `string`)', line=c.line)
 
     def _declare_table(self, key, line, new):
         "Make `key` tabled: its clauses go to `'$tbl name'/N` and `key` gets the wrapper clause."
@@ -240,6 +253,38 @@ class Engine:
         if key in CONTROL or key in DET or key in NONDET: raise ValueError(f'{name}/{arity} is a builtin')
         if self._rs is not None: return self._rs.register(name, arity, fn)
         self.pyfns[key] = _python_pred(name, arity, fn)
+
+    # ---------- data from Python ----------
+
+    def set_facts(self, name, rows, arity=None):
+        """Make `name/N` hold exactly the facts in `rows`, replacing any it had (Prolog mode).
+
+        Each row is a tuple of Python values (a bare value is a 1-tuple), converted by `to_term`, so
+        a `str` becomes a string. `arity` is needed only when `rows` is empty. The predicate becomes
+        dynamic, so the program can also `assertz` and `retract` it. Returns a `Result`, as `consult` does.
+        """
+        if self.mode != 'prolog': raise ValueError('set_facts() needs mode="prolog"')
+        rows = [r if isinstance(r, tuple) else (r,) for r in rows]
+        n = len(rows[0]) if rows else arity
+        if n is None: raise ValueError('set_facts() needs `arity` when `rows` is empty')
+        if any(len(r) != n for r in rows): raise ValueError(f'set_facts(): every row must have {n} values')
+        head = fmt(Atom(name))
+        r = self.consult(f':- dynamic({head}/{n}).')
+        if r.status == 'ok': r = self.check(f'retractall({head}({",".join("_" * n)}))' if n else f'retractall({head})')
+        if r.status != 'ok': return Result(r.status, error=r.error)
+        return self.consult('\n'.join(fmt(Struct(name, tuple(to_term(v) for v in row)) if n else Atom(name)) + '.' for row in rows))
+
+    def set_input(self, data, name='input'):
+        "Make `input(S)` the one `input/1` fact, `S` being `data` as a string (other data is converted by `to_term`)."
+        return self.set_facts(name, [(data,)])
+
+    def set_lines(self, text, name='line'):
+        "Facts `line(N, S)`: line `N` (from 0) of `text` is the string `S`. A final newline ends the last line."
+        return self.set_facts(name, list(enumerate(text.splitlines())), arity=2)
+
+    def set_grid(self, text, name='cell'):
+        "Facts `cell(R, C, Ch)`: row `R`, column `C` (both from 0) of `text` holds the char `Ch`, a one-letter atom."
+        return self.set_facts(name, [(r, c, Atom(ch)) for r, line in enumerate(text.splitlines()) for c, ch in enumerate(line)], arity=3)
 
     def existence_error(self, name, n):
         msg = f'unknown procedure {name}/{n}'

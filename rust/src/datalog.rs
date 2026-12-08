@@ -247,6 +247,7 @@ impl<'a> Compiler<'a> {
                 let f = self.fmt(t);
                 Err(match t {
                     Term::Float(_) => self.unsupported(format!("the float `{}` (only atoms and integers are allowed)", f), None),
+                    Term::Str(_) => self.unsupported(format!("the string `{}` (only atoms and integers are allowed)", f), None),
                     Term::Atom(_) => self.unsupported(format!("the list `{}`", f), None),
                     Term::Cmp(c) if c.name == atoms::DOT && c.args.len() == 2 => self.unsupported(format!("the list `{}`", f), None),
                     Term::Cmp(c) if matches!(&*atoms::name(c.name), "+" | "-" | "*" | "/" | "//" | "mod" | "^" | "**") && (1..=2).contains(&c.args.len()) => {
@@ -1173,6 +1174,11 @@ fn join(
             *budget -= 1;
             if *budget < 0 {
                 let mut e = PlError::new("step_limit", "step limit exceeded while evaluating the Datalog program");
+                e.limit = true;
+                return Err(e);
+            }
+            if *budget & 0xFFFF == 0 && crate::solver::INTERRUPT.with(|h| h.borrow().as_ref().is_some_and(|f| f())) {
+                let mut e = PlError::new("interrupted", "interrupted");
                 e.limit = true;
                 return Err(e);
             }

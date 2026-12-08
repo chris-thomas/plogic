@@ -84,7 +84,7 @@ impl Engine {
         self.add_prolog(&clauses)
     }
 
-    /// Run a supported directive: `dynamic`, `discontiguous` or `set_prolog_flag(double_quotes, codes)`.
+    /// Run a supported directive: `dynamic`, `discontiguous` or `set_prolog_flag(double_quotes, V)` (the reader applies it).
     fn directive(&mut self, st: &Store, d: &Term, c: &Clause) -> Res<()> {
         let d = st.dr(d);
         if let Some(x) = d.as_cmp(atoms::atom("dynamic"), 1) {
@@ -94,14 +94,14 @@ impl Engine {
             return Ok(());
         }
         if let Some(x) = d.as_cmp(atoms::atom("set_prolog_flag"), 2) {
-            if fmt(st, &x.args[0], true) == "double_quotes" && fmt(st, &x.args[1], true) == "codes" {
+            if fmt(st, &x.args[0], true) == "double_quotes" && crate::reader::DoubleQuotes::from_name(&fmt(st, &x.args[1], true)).is_some() {
                 return Ok(());
             }
         }
         Err(PlError::new(
             "unsupported_construct",
             format!(
-                "line {}: `{}` is a directive plogic does not run; supported directives are `table`, `dynamic`, `discontiguous` and `set_prolog_flag(double_quotes, codes)`",
+                "line {}: `{}` is a directive plogic does not run; supported directives are `table`, `dynamic`, `discontiguous` and `set_prolog_flag(double_quotes, codes)` (or `chars`, `atom`, `string`)",
                 c.line, c.text
             ),
         )

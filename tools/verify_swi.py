@@ -11,7 +11,6 @@ main :- read_term(user_input, Max-Q, [variable_names(Vs0)]),  % Max: the case's 
     include([N=_]>>(\+ sub_atom(N, 0, 1, _, '_')), Vs0, Vs),
     catch(( forall(limit(Max, call(Q)), ( maplist([N=V, N-S]>>(var(V) -> S = unbound ; norm(V, S)), Vs, Ps), print_sol(Ps) )), writeln('END ok') ),
           E, ( E = error(F, _) -> functor(F, Cat, _), format("END error ~w ~q~n", [Cat, F]) ; format("END error uncaught_exception ~q~n", [E]) )).
-:- set_prolog_flag(double_quotes, codes).
 print_sol(Ps) :- format("SOL"), forall(member(N-S, Ps), format("\t~w=~w", [N, S])), nl.
 '''
 
@@ -23,8 +22,7 @@ def run(case, mode):
     d = pathlib.Path(tempfile.mkdtemp())
     (d / "prog.pl").write_text(prog, encoding="utf-8")
     (d / "drv.pl").write_text(PL_DRIVER, encoding="utf-8")
-    # plogic reads "..." as code lists (ISO double_quotes=codes); SWI's default is strings
-    r = subprocess.run(["swipl", "-q", "-g", "set_prolog_flag(double_quotes, codes)", "-g", f"consult('{d}/prog.pl')", str(d / "drv.pl")],
+    r = subprocess.run(["swipl", "-q", "-g", f"consult('{d}/prog.pl')", str(d / "drv.pl")],
                        input=f"{case.get('options', {}).get('max_solutions', 'inf')}-(" + case["query"] + "\n) .\n", capture_output=True, text=True, encoding="utf-8", env={**os.environ, "LANG": "C.UTF-8", "LC_ALL": "C.UTF-8"}, timeout=60)
     return r.stdout, r.stderr
 

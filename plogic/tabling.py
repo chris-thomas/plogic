@@ -15,7 +15,7 @@ A tabled predicate's clauses are stored as `'$tbl p'/N`, and `p/N` becomes a wra
 Tables last for one query, so `assertz/1` and `retract/1` never leave stale answers. Answers come
 back in the order they were found; SWI-Prolog returns them in an order of its own.
 """
-from .terms import Atom, Var, Struct, deref, list_items, copy_term
+from .terms import Atom, String, Var, Struct, deref, list_items, copy_term
 from .store import is_ground
 from .errors import PlogicError
 from .builtins import det, nondet
@@ -39,6 +39,7 @@ def variant_key(t):
             out.append(('s', x.name, len(x.args)))
             stack.extend(reversed(x.args))
         elif tx is float: out.append(('f', repr(x)))  # keeps -0.0 apart from 0.0
+        elif tx is String: out.append(('t', str(x)))
         else: out.append(('i', x))
     return tuple(out)
 

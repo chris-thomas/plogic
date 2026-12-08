@@ -466,6 +466,14 @@ pub fn eval(store: &Store, t: &Term) -> Res<N> {
                     }
                 }
                 Term::Atom(a) => return Err(evaluable_error(&atoms::name(a), 0)),
+                Term::Str(s) => {
+                    // "a" evaluates to its code, as in SWI-Prolog
+                    let mut cs = s.chars();
+                    match (cs.next(), cs.next()) {
+                        (Some(c), None) => vals.push(N::I(c as i64)),
+                        _ => return Err(type_error(store, "character", &Term::Str(s.clone()))),
+                    }
+                }
             },
         }
     }

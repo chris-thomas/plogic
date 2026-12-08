@@ -76,6 +76,6 @@ def test_memo_uses_first_argument_index():
     assert r.status == 'ok' and r.steps < 100_000
 
 
-def test_strings_in_datalog_mode_are_lists():
+def test_strings_in_datalog_mode_are_unsupported():
     r = Engine('datalog').consult('p("ab").')
-    assert r.error['category'] == 'unsupported_construct' and '`[97,98]`' in r.error['message']
+    assert r.error['category'] == 'unsupported_construct' and 'the string `"ab"`' in r.error['message'], r.error
