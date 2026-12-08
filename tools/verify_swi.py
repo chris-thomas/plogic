@@ -1,5 +1,5 @@
 """Check conformance expectations against SWI-Prolog (reference only, not part of the package)."""
-import tomllib, subprocess, tempfile, sys, re, pathlib, json
+import tomllib, subprocess, tempfile, sys, re, pathlib, json, os
 from difftest import _strip_context
 
 PL_DRIVER = r'''
@@ -21,11 +21,11 @@ def run(case, mode):
         heads = set(re.findall(r'^(\w+)\(([^)]*)\)\s*:-', prog, re.M))
         prog = "".join(f":- table {h}/{len(a.split(','))}.\n" for h, a in heads) + prog
     d = pathlib.Path(tempfile.mkdtemp())
-    (d / "prog.pl").write_text(prog)
-    (d / "drv.pl").write_text(PL_DRIVER)
+    (d / "prog.pl").write_text(prog, encoding="utf-8")
+    (d / "drv.pl").write_text(PL_DRIVER, encoding="utf-8")
     # plogic reads "..." as code lists (ISO double_quotes=codes); SWI's default is strings
     r = subprocess.run(["swipl", "-q", "-g", "set_prolog_flag(double_quotes, codes)", "-g", f"consult('{d}/prog.pl')", str(d / "drv.pl")],
-                       input=f"{case.get('options', {}).get('max_solutions', 'inf')}-(" + case["query"] + "\n) .\n", capture_output=True, text=True, timeout=60)
+                       input=f"{case.get('options', {}).get('max_solutions', 'inf')}-(" + case["query"] + "\n) .\n", capture_output=True, text=True, encoding="utf-8", env={**os.environ, "LANG": "C.UTF-8", "LC_ALL": "C.UTF-8"}, timeout=60)
     return r.stdout, r.stderr
 
 def parse(out, ignore, strip=False):
@@ -45,7 +45,7 @@ def parse(out, ignore, strip=False):
 
 bad = 0
 for f in sys.argv[1:]:
-    for case in tomllib.loads(pathlib.Path(f).read_text())["case"]:
+    for case in tomllib.loads(pathlib.Path(f).read_text(encoding="utf-8"))["case"]:
         exp = case["expect"]
         if exp["status"] == "limit": continue
         for mode in case["modes"]:

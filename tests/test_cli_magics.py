@@ -8,7 +8,7 @@ PROG = 'parent(tom, bob).\nparent(tom, liz).\n'
 
 def test_cli_json_matches_check(tmp_path, capsys):
     f = tmp_path / 'p.pl'
-    f.write_text(PROG)
+    f.write_text(PROG, encoding='utf-8')
     assert main(['check', str(f), 'parent(tom, X)']) == 0
     assert json.loads(capsys.readouterr().out) == check(PROG, 'parent(tom, X)').to_dict()
     assert main(['check', str(f), 'foo(X)']) == 1
@@ -17,8 +17,25 @@ def test_cli_json_matches_check(tmp_path, capsys):
 
 def test_cli_stdin_and_modes():
     out = subprocess.run([sys.executable, '-m', 'plogic.cli', 'check', '-', 'parent(tom, X)', '-m', 'datalog', '--trace'],
-                         input=PROG, capture_output=True, text=True)
+                         input=PROG, capture_output=True, text=True, encoding='utf-8')
     assert out.returncode == 0 and json.loads(out.stdout)['trace'] == []
+
+
+def test_cli_is_utf8_whatever_the_console_encoding(tmp_path):
+    "Programs and JSON are UTF-8 even where the console encoding is cp1252, as on Windows."
+    import os
+    env = {**os.environ, 'PYTHONIOENCODING': 'cp1252', 'PYTHONUTF8': '0'}
+    run = lambda args, stdin=b'': subprocess.run([sys.executable, '-m', 'plogic.cli', 'check', *args], input=stdin, capture_output=True, env=env)
+    # from stdin: `Ł` is C5 81 in UTF-8, and 0x81 is undefined in cp1252
+    out = run(['-', 'name(X)'], "name('Łódź').\n".encode('utf-8'))
+    assert out.returncode == 0, out.stderr.decode('utf-8', 'replace')
+    assert json.loads(out.stdout.decode('utf-8'))['solutions'] == [{'X': "'Łódź'"}]
+    # from a file: `λ` is read correctly, but has no cp1252 encoding for the output
+    f = tmp_path / 'p.pl'
+    f.write_text("name('λx').\n", encoding='utf-8')
+    out = run([str(f), 'name(X)'])
+    assert out.returncode == 0, out.stderr.decode('utf-8', 'replace')
+    assert json.loads(out.stdout.decode('utf-8'))['solutions'] == [{'X': 'λx'}]  # a lowercase letter starts an unquoted atom
 
 
 @pytest.fixture

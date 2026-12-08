@@ -17,6 +17,9 @@ jobs:
       matrix:
         os: [ubuntu-latest, windows-latest, macos-latest]
     runs-on: ${{ matrix.os }}
+    env:
+      # every file read or write must name its encoding: Windows defaults to cp1252, not UTF-8
+      PYTHONWARNDEFAULTENCODING: "1"
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -31,16 +34,16 @@ jobs:
       - name: Install plogic_rs
         run: python -m pip install plogic_rs --no-index --find-links rust/dist
       - name: Test the Python engine
-        run: python -m pytest -q tests
+        run: python -m pytest -q -W error::EncodingWarning tests
       - name: Test the Rust engine
         env:
           PLOGIC_BACKEND: rust
-        run: python -m pytest -q tests
+        run: python -m pytest -q -W error::EncodingWarning tests
       - name: Compare the engines on random programs
         run: |
-          python tools/compare_rust.py --part syntax --n 500
-          python tools/compare_rust.py --part engine --n 500
-          python tools/compare_rust.py --part datalog --n 500
+          python -W error::EncodingWarning tools/compare_rust.py --part syntax --n 500
+          python -W error::EncodingWarning tools/compare_rust.py --part engine --n 500
+          python -W error::EncodingWarning tools/compare_rust.py --part datalog --n 500
 
   wheels:
     name: wheels (${{ matrix.os }})

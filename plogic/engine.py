@@ -58,7 +58,7 @@ def _library():
     global _LIBRARY
     if _LIBRARY is None:
         db = {}
-        for c in read_program(files('plogic').joinpath('library.pl').read_text()):
+        for c in read_program(files('plogic').joinpath('library.pl').read_text(encoding='utf-8')):
             sc = compile_clause(c.term, c.line, c.text)
             db.setdefault(_key(sc.head), Pred()).add(sc)
         _LIBRARY = db

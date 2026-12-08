@@ -50,7 +50,7 @@ def engine_cases(n, seed):
     import difftest
     cases = []
     for f in sorted(Path('tests/conformance').glob('*.toml')):
-        for c in tomllib.loads(f.read_text())['case']:
+        for c in tomllib.loads(f.read_text(encoding='utf-8'))['case']:
             if 'prolog' in c['modes']: cases.append((c['program'], c['query'], c.get('options', {}).get('max_solutions')))
     kinds = sorted(k for k in difftest.GENERATORS if k != 'datalog')
     for c in difftest.make_cases(n, seed, kinds):
@@ -128,7 +128,7 @@ def dl_cases(n, seed):
     import difftest
     cases = []
     for f in sorted(Path('tests/conformance').glob('*.toml')):
-        for c in tomllib.loads(f.read_text())['case']:
+        for c in tomllib.loads(f.read_text(encoding='utf-8'))['case']:
             if 'datalog' in c['modes']: cases.append((c['program'], c['query']))
     cases += [(c['program'], c['query']) for c in difftest.make_cases(n // 3, seed, ['datalog'])]
     from plogic.engine import Engine
@@ -202,7 +202,7 @@ def main():
     import difftest
     queries, progs = [], []
     for f in sorted(Path('tests/conformance').glob('*.toml')):
-        for c in tomllib.loads(f.read_text())['case']:
+        for c in tomllib.loads(f.read_text(encoding='utf-8'))['case']:
             queries.append(c['query']); progs.append(c['program'])
     for c in difftest.make_cases(a.n, a.seed, ['terms', 'unify', 'arith', 'strings', 'atoms', 'control']):
         queries.append(c['query']); progs.append(c['program'])

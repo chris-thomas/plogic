@@ -5,7 +5,7 @@ import pytest
 from plogic import check
 
 HERE = Path(__file__).parent / 'conformance'
-CASES = [(c, mode) for f in sorted(HERE.glob('*.toml')) for c in tomllib.loads(f.read_text())['case'] for mode in c['modes']]
+CASES = [(c, mode) for f in sorted(HERE.glob('*.toml')) for c in tomllib.loads(f.read_text(encoding='utf-8'))['case'] for mode in c['modes']]
 
 
 def strip_context(s):

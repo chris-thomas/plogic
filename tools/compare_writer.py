@@ -2,7 +2,7 @@
 
 Usage: python tools/compare_writer.py ['term' ...]   (defaults to the unit-test round-trip terms)
 """
-import re, subprocess, sys
+import os, re, subprocess, sys
 from pathlib import Path
 sys.path.insert(0, str(Path(__file__).parent.parent / 'tests'))
 from plogic.reader import read_term
@@ -13,7 +13,7 @@ GOAL = ("(catch((term_string(T, {!r}), copy_term(T, T2), numbervars(T2, 0, _, [s
 
 
 def swi(s):
-    r = subprocess.run(['swipl', '-q', '-g', GOAL.format(s)], capture_output=True, text=True, timeout=30)
+    r = subprocess.run(['swipl', '-q', '-g', GOAL.format(s)], capture_output=True, text=True, encoding='utf-8', env={**os.environ, 'LANG': 'C.UTF-8', 'LC_ALL': 'C.UTF-8'}, timeout=30)
     return re.sub(r'\b[A-Z]\d*\b', '_', r.stdout.strip())
 
 
